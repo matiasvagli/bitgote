@@ -1,0 +1,190 @@
+# BitGoTe 🥸
+
+**Firewall local para tus agentes de IA.**
+
+BitGoTe controla los secretos, el tráfico saliente y (en el siguiente release) las acciones destructivas de agentes como Claude Code, Cursor, Codex o scripts con MCP, con aprobación humana en tu terminal. Es la capa de control entre el agente y el mundo real: red, secretos, bases de datos y archivos.
+
+> **Estado: en desarrollo.** El dominio y la bóveda están hechos y testeados. Todavía no hay ningún comando que se pueda ejecutar (`bitgote` imprime "not implemented yet"). Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
+
+## El problema
+
+Un agente con acceso a tu máquina y a la red puede, por una alucinación o por una inyección de prompt escondida en una página, un issue o un archivo:
+
+- leer una credencial y mandarla al proveedor del modelo (todo lo que entra al contexto queda en su nube y en sus logs);
+- enviar código o datos a un servidor que no corresponde;
+- ejecutar algo destructivo contra una base real o contra tus archivos.
+
+El caso que dio origen al proyecto: Railway sufrió un incidente y pidió rotar todas las variables. Sistema Zona tiene el backend en Railway y el frontend en Vercel, así que hay que actualizar variables en los dos lados. Delegárselo a un agente obliga a pasarle los valores nuevos.
+
+Lo que se quiere: *"Claude, armá todo y dejá el espacio en blanco, que BitGoTe se encarga."*
+
+## Los cuatro pilares
+
+Son partes del mismo motor, no herramientas sueltas.
+
+| Pilar | Qué hace | Release | Estado hoy |
+|---|---|---|---|
+| **1. Secretos invisibles** | El agente usa referencias `{{bitgote:…}}`; el proxy inyecta el valor real en tránsito y tapa las respuestas con `[BITGOTE:REDACTED]`. El modelo nunca lo lee. | v0.1 | Dominio, bóveda, redacción y sustitución hechos; falta el proxy y la CLI |
+| **2. Firewall de red y anti-exfiltración** | Allowlist de hosts, métodos y rutas. Un host desconocido se bloquea o se pregunta en la TTY. Las IPs privadas y la metadata de la nube se bloquean siempre. | v0.1 | La política está lista; el proxy va en la fase 4 |
+| **3. Guardián de bases de datos y acciones críticas** | Interceptar queries y comandos destructivos (`DROP`, `DELETE` sin `WHERE`, mutaciones en producción) y exigir confirmación o bloquear por política. | Siguiente release | Sin diseño todavía |
+| **4. Jaula de sistema** | Landlock, seccomp y namespace de red: protege archivos fuera del workspace (`~/.ssh`, `~/.aws`) y frena `rm -rf`. Cierra el control de salida del pilar 2. | Siguiente release | Sin implementar |
+
+Sin fechas: cada release sale cuando está probado.
+
+## Cómo funciona (v0.1)
+
+```
+Agente:  curl https://api.vercel.com/v10/projects/sistemazona-web/env \
+           -H "Authorization: Bearer {{bitgote:sistemazona/prod/VERCEL_TOKEN}}" \
+           -d '{"key":"API_URL","value":"{{bitgote:sistemazona/prod/API_URL}}"}'
+   │  sale por HTTPS_PROXY
+   ▼
+bitgote proxy (en una pestaña de tu terminal, con la bóveda desbloqueada)
+   1. ¿El servidor está en la política? No → 403 + auditoría, o te
+      pregunta si el default es `ask`. Las IPs privadas: siempre 403.
+   2. ¿La regla es solo `host` y no hay secretos para ese servidor?
+      → túnel directo, sin abrir el TLS. Si hay `method`, `path` o un
+      secreto: abre el TLS con una CA efímera, generada en memoria.
+   3. Por cada referencia: ¿la política la permite en este servidor,
+      método, ruta y parte del pedido? No → 403 + auditoría.
+   4. Te pregunta a vos: [s]í una vez / [t]oda la sesión / [n]o.
+   5. Reemplaza la referencia escapando según el formato y envía.
+   6. Tapa los valores conocidos en la respuesta y la devuelve.
+   ▼
+Agente ve:  201 {"key":"API_URL","value":"[BITGOTE:REDACTED]"}
+```
+
+El valor de un secreto solo existe dentro del proceso `bitgote proxy`.
+
+## La política
+
+Un `bitgote.yaml` en el repo del proyecto dice a dónde puede hablar el agente y qué secreto puede ir a qué servidor, con qué método, en qué ruta y en qué parte del pedido. Es el formato de v0.1.
+
+```yaml
+version: 1
+project: sistemazona
+
+network:
+  default: deny                   # deny | ask
+  allow:
+    - host: api.anthropic.com     # el propio agente necesita hablar con su modelo
+    # - host: api.openai.com
+    - host: registry.npmjs.org
+    - host: github.com
+      method: [GET]
+
+secrets:
+  sistemazona/prod/API_URL:
+    allow:
+      - host: api.vercel.com
+        method: [POST, PATCH]
+        path: /v10/projects/sistemazona-web/env*
+        in: body
+    approval: always
+```
+
+- **Lo que no está permitido está prohibido.** Un campo desconocido, una clave repetida, un valor vacío o una regla redundante rechazan el archivo entero. Sin sección `network`, no sale nada.
+- **El agente también necesita permiso para hablar con su modelo.** Por eso el ejemplo trae `api.anthropic.com`; `bitgote init` va a generar una plantilla con los hosts de LLM más comunes.
+- **Túnel o intercepción.** Un host con solo `host:` va por túnel directo y el proxy no abre el TLS (no se rompe el certificate pinning de los agentes). Con `method`, `path` o un secreto, el proxy intercepta para poder aplicarlo.
+- **Anti-SSRF.** Loopback, redes privadas (RFC1918), CGNAT, link-local y la metadata de la nube (`169.254.169.254`) se bloquean siempre, aunque el nombre esté permitido: se mira la IP resuelta. Un servicio local se habilita listando su IP y puerto; una IP escrita de forma rara (`127.1`, `0x7f.0.0.1`) es error.
+- **Solo HTTPS, solo el agente.** El HTTP plano se rechaza. El proxy exige un token que `bitgote run` le pasa al agente en `HTTPS_PROXY`, así otro usuario de la máquina no puede usarlo. En un túnel, el SNI tiene que coincidir con el host permitido (contra el domain fronting).
+- **Rutas sospechosas se rechazan** (`..`, `%2e`, `//`, `;`, bytes no ASCII…), para que `/env*` no se pueda saltear con `/env/../../otro`.
+- **Política sellada.** `bitgote policy approve` guarda el sha256 del archivo en la bóveda. Si cambia, aunque sea un comentario, el proxy no arranca hasta que la vuelvas a aprobar.
+- **No hay aprobación automática de secretos.** Cada secreto necesita al menos un "sí" tuyo por sesión.
+
+Ejemplo completo: [`bitgote.example.yaml`](bitgote.example.yaml).
+
+## Reglas que no se rompen
+
+1. El valor de un secreto nunca sale del proceso, salvo hacia el servidor que permite la política. No va a logs, errores, auditoría, argv, variables de entorno ni archivos temporales.
+2. No existe ningún comando que imprima un valor. Ni "para debug".
+3. Passphrase y confirmaciones solo por `/dev/tty`, nunca por stdin ni argv, para que un proceso que maneja al agente no pueda contestarlas.
+4. Lo que no está en la política está prohibido. Ante la duda, se rechaza (fail closed).
+
+## Qué hay hoy
+
+Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `govulncheck`) y CI semanal en GitHub Actions. Todos los tests pasan. Los paquetes críticos se escribieron test primero.
+
+| Paquete | Qué hace | Estado |
+|---|---|---|
+| `secret` | Referencias `{{bitgote:proyecto/entorno/NOMBRE}}`, `Value` que no se imprime nunca (ni con `fmt`, `slog` ni `json`), rotación con un nivel de vuelta atrás, generación de valores aleatorios | ✅ |
+| `policy` | Parseo estricto del YAML, validación de hosts y rutas, sección `network` (`Route` decide túnel, intercepción, pregunta o rechazo; `AllowRequest` revisa pedidos sin secretos), `Authorize` para secretos, sello por hash | ✅ |
+| `vault` | Bóveda cifrada con `age` + passphrase (scrypt), archivo con permisos 0600, escritura atómica, límites contra archivos dañados | ✅ |
+| `tty` | Passphrase y confirmaciones por `/dev/tty`, sin eco, con limpieza de typeahead | ✅ |
+| `redact` | Tapa el valor crudo, en hex, base64 y con escape JSON o URL | ✅ |
+| `proxy` (parte) | Búsqueda de referencias y sustitución escapada en headers y body (JSON y form). Falta el proxy en sí | 🟡 |
+
+## Qué falta para v0.1
+
+Ordenado por las fases de [`docs/plan-mvp.md`](docs/plan-mvp.md).
+
+| Fase | Qué | Pilar |
+|---|---|---|
+| 4 | **`proxy`**: CONNECT con token, control de salida, bloqueo de IPs no públicas, chequeo de SNI, CA efímera, intercepción selectiva, aprobación humana, redacción de la respuesta, conexión solo al host que autorizó la política | 1 y 2 |
+| 5 | **`cli`**: `init`, `secret set/gen/ls/rm`, `policy check/approve`, `proxy`, `run` | 1 y 2 |
+| 5 | **`audit`**: JSONL de qué secreto se usó, qué host se bloqueó y quién lo aprobó. Nunca valores | 1 y 2 |
+| 6 | Pruebas de seguridad de punta a punta y prueba real | Railway y Vercel descartables; después Sistema Zona |
+| 7 | `docs/threat-model.md`, licencia, demo grabada, landing | Repo y landing el mismo día |
+
+## Siguiente release
+
+- **Pilar 3, guardián de bases de datos y acciones críticas.** Todavía sin diseño: falta decidir si se intercepta con un proxy del protocolo de la base (Postgres, MySQL), un wrapper de CLI o un servidor MCP propio. Mientras tanto, la defensa real es un usuario de base con permisos mínimos.
+- **Pilar 4, jaula.** El agente corre con otro usuario de Linux, con Landlock, seccomp y un namespace de red cuya única salida es el proxy. Con eso el control de salida deja de ser cooperativo.
+
+## Más adelante
+
+- Anti-inyección de órdenes: marcar lo que llega de afuera (respuestas de API, páginas, archivos) y exigir aprobación humana para acciones peligrosas que vengan de ahí.
+- Websockets y respuestas en streaming.
+- Desbloqueo con keyring del sistema o llave física.
+- Comando para volver a la versión anterior de un secreto (el dato ya se guarda).
+- **BitGoTe Assistant**: IA local opcional que ayuda a armar la política y explicar bloqueos. No ve valores ni decide.
+- **BitGoTe Cloud / Teams** (de pago, modelo open core): políticas centralizadas, bóveda compartida y auditoría para equipos. El núcleo local sigue siendo open source y gratuito.
+
+## Lo que BitGoTe no garantiza
+
+La honestidad es parte del producto. El detalle va a `docs/threat-model.md`; lo principal:
+
+- **No detecta inyecciones de prompt.** Limita lo que una inyección puede lograr: a dónde puede salir el tráfico, qué secreto se usa y con qué permiso.
+- **Sin la jaula, el control de salida es cooperativo.** El proxy ve lo que pasa por `HTTPS_PROXY`. Un agente que lo ignora, abre un socket directo o usa SSH o DNS sale sin pasar por BitGoTe. Frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado.
+- **Un host permitido es un canal.** Si el agente puede escribir en un servicio permitido (un repo de GitHub, un bucket), puede sacar datos por ahí. Se acota con `method` y `path`.
+- El secreto queda atado a un servidor y una ruta, no a un campo puntual. Si la ruta permitida deja leer el valor de vuelta transformado de una forma rara, la redacción no lo tapa.
+- Lo que el token permite leer, el agente lo lee. Hay que usar tokens de alcance mínimo.
+- Mientras no exista la jaula, un proceso del mismo usuario puede copiar `vault.age` (usa una passphrase larga), escribir en tu terminal o restaurar una copia vieja de la bóveda.
+- Cada CLI de proveedor hay que probarlo con el proxy; `curl` siempre funciona.
+- El borrado de memoria es un esfuerzo, no una garantía.
+- Las bases de datos reales no están protegidas todavía (pilar 3).
+
+## Desarrollo
+
+```
+make check     # gofmt, vet, tests con -race, govulncheck
+make build     # bin/bitgote
+make install   # a /usr/local/bin, que es de root: el agente no puede reemplazar el binario
+```
+
+Dependencias, solo tres: `filippo.io/age`, `golang.org/x/term`, `go.yaml.in/yaml/v3`.
+
+Documentación: [`docs/vision.md`](docs/vision.md) (visión completa, de octubre de 2026) · [`docs/plan-mvp.md`](docs/plan-mvp.md) (plan vigente) · [`CLAUDE.md`](CLAUDE.md) (reglas de trabajo).
+
+---
+
+## Notas para la web
+
+Cómo se puede ir armando la landing a partir de este README. La regla del plan es publicar **repo y landing el mismo día**, con demo funcionando.
+
+| Sección de la landing | Sale de | Cuándo se puede escribir |
+|---|---|---|
+| Hero: *"Firewall local para tus agentes de IA"* + bajada con secretos, tráfico saliente y acciones destructivas | Cabecera | Ya |
+| El problema (inyección de prompt, exfiltración, caso Railway + Vercel) | "El problema" | Ya |
+| Los cuatro pilares, con v0.1 y siguiente release marcados | "Los cuatro pilares" | Ya, con el estado de cada uno a la vista |
+| Cómo funciona (diagrama) | "Cómo funciona" | Ya, como diagrama; falta la demo real |
+| Ejemplo de política | "La política" | Ya |
+| Qué garantiza y qué no | "Reglas" + "Lo que BitGoTe no garantiza" | Ya, completa con el threat model |
+| Demo grabada: el agente intenta leer un secreto y sacar datos a un host ajeno, y falla | Fase 6 | Cuando el proxy y la CLI funcionen |
+| Instalación y primeros pasos | Fase 5 | Cuando exista la CLI |
+| Roadmap (siguiente release, más adelante) | "Siguiente release" + "Más adelante" | Ya, sin fechas |
+| Lista de espera "BitGoTe Teams" | `vision.md` §13 | Ya |
+
+Cuidado con el wording: "limita lo que una inyección puede lograr", no "evita" ni "detecta". Los pilares 3 y 4 se presentan como siguiente release, no como algo que ya protege.
+
+Pendientes que afectan a la web: elegir la licencia del núcleo. El nombre ya está decidido: BitGoTe (Bit de tráfico, Go del lenguaje, Te de terminal). Se publica en GitHub Pages, sin dominio propio. Ojo: Google lo corrige a "BitGo", una empresa de custodia cripto que cotiza en bolsa.

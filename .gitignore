@@ -1,0 +1,8 @@
+/bin/
+*.test
+*.out
+
+# Nunca commitear bóvedas ni archivos de entorno
+*.age
+.env
+.env.*

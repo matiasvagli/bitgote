@@ -1,0 +1,92 @@
+package proxy
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/matiasvagli/bitgote/internal/policy"
+)
+
+const connectOK = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+// connect handles a CONNECT the token already authorized.
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
+	host, route, err := s.policy.Route(r.URL.Host)
+	switch route {
+	case policy.RouteDeny:
+		s.deny(w, host, http.StatusForbidden, err)
+	case policy.RouteTunnel:
+		s.tunnel(w, r, host)
+	case policy.RouteIntercept:
+		s.intercept(w, r, host)
+	default:
+		s.deny(w, host, http.StatusNotImplemented, ErrRouteUnsupported)
+	}
+}
+
+// tunnel connects to host, answers 200 and copies bytes both ways once the
+// client's TLS hello names that same host.
+func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string) {
+	up, conn, brw, ok := s.open(w, r, host)
+	if !ok {
+		return
+	}
+	hello, err := s.readHello(conn, brw.Reader, host)
+	if err != nil {
+		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: err.Error()})
+		conn.Close()
+		up.Close()
+		return
+	}
+	s.events.Record(Event{Kind: EventTunnel, Host: host})
+	if _, err := up.Write(hello); err != nil {
+		conn.Close()
+		up.Close()
+		return
+	}
+	splice(conn, brw.Reader, up)
+}
+
+// open connects to host and takes over the client's connection, which
+// hasn't been answered yet. On failure it answers the CONNECT itself.
+func (s *Server) open(w http.ResponseWriter, r *http.Request, host string) (up, conn net.Conn, brw *bufio.ReadWriter, ok bool) {
+	up, err := s.dial.DialContext(r.Context(), host, true)
+	if err != nil {
+		code := http.StatusBadGateway
+		if errors.Is(err, ErrBlockedAddr) {
+			code = http.StatusForbidden
+		}
+		s.deny(w, host, code, err)
+		return nil, nil, nil, false
+	}
+	conn, brw, err = http.NewResponseController(w).Hijack()
+	if err != nil {
+		up.Close()
+		s.deny(w, host, http.StatusInternalServerError, err)
+		return nil, nil, nil, false
+	}
+	return up, conn, brw, true
+}
+
+// readHello answers the CONNECT and reads the client's hello, which has to
+// arrive within s.helloTimeout and name host.
+func (s *Server) readHello(conn net.Conn, r io.Reader, host string) ([]byte, error) {
+	if _, err := io.WriteString(conn, connectOK); err != nil {
+		return nil, err
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(s.helloTimeout)); err != nil {
+		return nil, err
+	}
+	hello, info, err := peekHello(conn, r)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkHello(info, host); err != nil {
+		return nil, err
+	}
+	return hello, conn.SetReadDeadline(time.Time{})
+}

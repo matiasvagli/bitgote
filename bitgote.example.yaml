@@ -1,0 +1,63 @@
+# Política de BitGoTe. Va en la raíz del repo del proyecto como bitgote.yaml.
+#
+# Lo que no está acá está prohibido. Un campo mal escrito, una clave
+# repetida o un valor vacío hacen que el archivo se rechace entero.
+#
+# Cualquier cambio, aunque sea un comentario, rompe el sello: el proxy no
+# arranca hasta que corras `bitgote policy approve` y confirmes en la terminal.
+
+version: 1
+
+# Todas las referencias tienen que ser de este proyecto. Un repo no puede
+# habilitar secretos de otro.
+project: sistemazona
+
+secrets:
+  # El agente escribe {{bitgote:sistemazona/prod/VERCEL_TOKEN}} y BitGoTe lo
+  # reemplaza solo si el pedido coincide con alguna regla de "allow".
+  sistemazona/prod/VERCEL_TOKEN:
+    allow:
+      # host: exacto, sin comodines, solo HTTPS. Puerto 443 por defecto;
+      # otro puerto se escribe: api.ejemplo.com:8443.
+      # Sin method ni path: vale para cualquier método y ruta de ese host.
+      - host: api.vercel.com
+        # in: dónde puede ir el valor. header:<Nombre> o body.
+        in: header:Authorization
+
+  sistemazona/prod/API_URL:
+    allow:
+      - host: api.vercel.com
+        # method: uno solo o una lista.
+        method: [POST, PATCH]
+        # path: exacto, o prefijo si termina en '*'. Ojo: /env* también
+        # coincide con /environment; para limitar a /env/... usá /env/*.
+        path: /v10/projects/sistemazona-web/env*
+        in: body
+      - host: backboard.railway.app
+        method: POST
+        path: /graphql/v2
+        in: body
+    # approval: session (por defecto) pregunta en el primer uso y te deja
+    # habilitarlo por el resto de la sesión. always pregunta en cada uso.
+    approval: always
+
+# A dónde puede conectarse el agente. Los pedidos sin referencias pasan
+# solo si coinciden con alguna regla de acá: que un host tenga un secreto
+# no lo abre para el resto de los pedidos.
+network:
+  # default: qué pasa con un host que no aparece en este archivo.
+  # deny (por defecto) lo rechaza. ask te pregunta en la terminal; lo que
+  # apruebes vale para esa conexión o para la sesión, y nunca habilita IPs
+  # privadas.
+  default: deny
+  allow:
+    # Solo host: BitGoTe no abre el TLS ni ve qué se manda. Permite todo en
+    # ese host, así que no se puede sumar otra regla para el mismo host.
+    - host: github.com
+    # Con method o path, BitGoTe abre el TLS y revisa cada pedido.
+    - host: api.github.com
+      method: GET
+      path: /repos/*
+    # Un servicio local va con la IP y el puerto. Un nombre que resuelve a
+    # una IP privada se rechaza siempre.
+    - host: 127.0.0.1:8080

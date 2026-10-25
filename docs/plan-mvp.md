@@ -143,7 +143,7 @@ Decisiones de seguridad:
 |---|---|---|
 | `bitgote init` | humano | Crea la bóveda y pide la passphrase dos veces por `/dev/tty`. Si no hay `bitgote.yaml` en el directorio actual, escribe una plantilla con `network.default: deny` y los hosts de los LLM (`api.anthropic.com`, `api.openai.com`) para que se vea que el propio agente necesita permiso. |
 | `bitgote secret set <ref>` | humano | Lee el valor por `/dev/tty` sin eco. Nunca por argv. Una sola línea: si se pega más de una, se rechaza y se descarta el resto. |
-| `bitgote secret gen <ref> [--length N]` | humano | Genera un valor aleatorio alfanumérico (48 por defecto). |
+| `bitgote secret gen [--length N] <ref>` | humano | Genera un valor aleatorio alfanumérico (48 por defecto). |
 | `bitgote secret ls [proyecto]` | humano | Lista referencias y fechas. **Nunca valores.** Pide la passphrase: la lista también está cifrada. |
 | `bitgote secret rm <ref>` | humano | Borra, con confirmación. |
 | `bitgote policy check [archivo]` | cualquiera | Valida el formato. Para decir si está sellada pide la passphrase, así que eso lo ve solo el humano. |
@@ -236,6 +236,11 @@ Sin esto, el control de salida es cooperativo: el agente corre con el usuario de
 - **La pestaña del proxy** es una pty del humano: `bitgote-agent` no la puede abrir ni escribirle. `setup` además avisa si `dev.tty.legacy_tiocsti` no está en 0.
 - **Costo:** el agente necesita su propio login (por ejemplo, `claude` como `bitgote-agent` se loguea aparte) y el workspace tiene que ser escribible para los dos usuarios.
 - Test primero en lo que se pueda sin root: lo que imprime `setup`, las validaciones de `run` y el entorno que arma. La prueba de la red es a mano, una vez con la regla cargada, con los casos de la columna "Terminado cuando".
+
+### Decisiones de cierre de la fase 5
+
+- **Si el registro falla, no sale ningún secreto (`Healthy()`).** `Record` no devuelve error y `EventSecret` se registra antes del envío, así que un registro roto no frenaba el pedido que no pudo registrarse. Cerrar el listener no alcanza: es asíncrono y `http.Server.Close` no cierra las conexiones secuestradas (las del TLS interceptado), por lo que el pedido en curso igual saldría. En cambio, el `recorder` que declara el proxy tiene `Healthy() bool` y `substitute` lo consulta dos veces: antes de revelar nada ni preguntarle al humano, y después de registrar el evento del secreto, que es sincrónico, así que una escritura fallida ya se ve ahí. Si es falso, responde 503 (`ErrAuditDown`) y el valor no sale del proxy. Los pedidos sin referencias y los túneles no llevan nada de la bóveda y no se bloquean; igual el fallo del registro detiene todo el proxy (`bitgote proxy` termina con `ErrAuditFailed`). Probado con un registro que falla justo al escribir `EventSecret`.
+- **KDF rápido solo con el tag `bitgote_fastkdf`.** Con el factor real (2^18, unos segundos bajo `-race`), los tests de `cli` crean, abren y guardan cientos de bóvedas y pasaban el timeout de 10 minutos de `go test`. Se descartó bajar el default (debilita las bóvedas reales, y `Save` seguiría usando el factor del código) y limitar los tests a fixtures con factor 10 (no cubre `Create` ni `Save`). El hook (`internal/vault/fastkdf.go`) solo existe con el tag, `make test` y el CI lo usan, y `build` e `install` nunca. Si un binario que no es de test se compila con el tag, el `init` entra en pánico y no arranca (`testing.Testing()`). Como `make test` ya no ve el factor real, `make test-kdf` corre sin el tag `TestDefaultWorkFactor` (el default es 18) y `TestFastKDFRefusesToRunOutsideTests` (compila `cmd/bitgote` con el tag y exige que no arranque). Límite: quien compile con `-ldflags=-X testing.testBinary=1` además del tag lo saltea; es el mismo nivel de acceso que cambiar el código.
 
 ## 7. Pruebas de seguridad del MVP
 

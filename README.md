@@ -24,8 +24,8 @@ Son partes del mismo motor, no herramientas sueltas.
 
 | Pilar | Qué hace | Release | Estado hoy |
 |---|---|---|---|
-| **1. Secretos invisibles** | El agente usa referencias `{{bitgote:…}}`; el proxy inyecta el valor real en tránsito y tapa las respuestas con `[BITGOTE:REDACTED]`. El modelo nunca lo lee. | v0.1 | Dominio, bóveda, redacción y sustitución hechos; falta el proxy y la CLI |
-| **2. Firewall de red y anti-exfiltración** | Allowlist de hosts, métodos y rutas. Un host desconocido se bloquea o se pregunta en la TTY. Las IPs privadas y la metadata de la nube se bloquean siempre. | v0.1 | La política está lista; el proxy va en la fase 4 |
+| **1. Secretos invisibles** | El agente usa referencias `{{bitgote:…}}`; el proxy inyecta el valor real en tránsito y tapa las respuestas con `[BITGOTE:REDACTED]`. El modelo nunca lo lee. | v0.1 | Dominio, bóveda, redacción, sustitución, proxy y CLI hechos |
+| **2. Firewall de red y anti-exfiltración** | Allowlist de hosts, métodos y rutas. Un host desconocido se bloquea o se pregunta en la TTY. Las IPs privadas y la metadata de la nube se bloquean siempre. | v0.1 | Política y proxy hechos; falta la jaula (fase 5b) |
 | **3. Guardián de bases de datos y acciones críticas** | Interceptar queries y comandos destructivos (`DROP`, `DELETE` sin `WHERE`, mutaciones en producción) y exigir confirmación o bloquear por política. | Siguiente release | Sin diseño todavía |
 | **4. Jaula de sistema** | Landlock, seccomp y namespace de red: protege archivos fuera del workspace (`~/.ssh`, `~/.aws`) y frena `rm -rf`. Cierra el control de salida del pilar 2. | Siguiente release | Sin implementar |
 
@@ -103,7 +103,7 @@ Ejemplo completo: [`bitgote.example.yaml`](bitgote.example.yaml).
 
 ## Qué hay hoy
 
-Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `govulncheck`) y CI semanal en GitHub Actions. Todos los tests pasan. Los paquetes críticos se escribieron test primero.
+Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `test-kdf` y `govulncheck`) y CI semanal en GitHub Actions. Todos los tests pasan. Los paquetes críticos se escribieron test primero.
 
 | Paquete | Qué hace | Estado |
 |---|---|---|
@@ -112,7 +112,9 @@ Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `govulncheck`) y CI sem
 | `vault` | Bóveda cifrada con `age` + passphrase (scrypt), archivo con permisos 0600, escritura atómica, límites contra archivos dañados | ✅ |
 | `tty` | Passphrase y confirmaciones por `/dev/tty`, sin eco, con limpieza de typeahead | ✅ |
 | `redact` | Tapa el valor crudo, en hex, base64 y con escape JSON o URL | ✅ |
-| `proxy` (parte) | Búsqueda de referencias y sustitución escapada en headers y body (JSON y form). Falta el proxy en sí | 🟡 |
+| `audit` | Registro JSONL de qué secreto se usó, qué host se bloqueó y quién aprobó. Nunca valores; si el registro falla, el proxy se detiene | ✅ |
+| `cli` | `init`, `secret set/gen/ls/rm`, `policy check/approve`, `proxy`, `run`. Flujo real probado con `curl` contra un servidor TLS local | ✅ |
+| `proxy` | CONNECT con token, control de salida, túnel o intercepción según la política, sustitución escapada en headers y body (JSON y form), redacción de la respuesta y aprobación humana por la TTY | ✅ |
 
 ## Qué falta para v0.1
 
@@ -120,9 +122,7 @@ Ordenado por las fases de [`docs/plan-mvp.md`](docs/plan-mvp.md).
 
 | Fase | Qué | Pilar |
 |---|---|---|
-| 4 | **`proxy`**: CONNECT con token, control de salida, bloqueo de IPs no públicas, chequeo de SNI, CA efímera, intercepción selectiva, aprobación humana, redacción de la respuesta, conexión solo al host que autorizó la política | 1 y 2 |
-| 5 | **`cli`**: `init`, `secret set/gen/ls/rm`, `policy check/approve`, `proxy`, `run` | 1 y 2 |
-| 5 | **`audit`**: JSONL de qué secreto se usó, qué host se bloqueó y quién lo aprobó. Nunca valores | 1 y 2 |
+| 5b | Aislamiento por usuario: `bitgote-agent`, nftables hacia el puerto del proxy y `bitgote setup` que imprime los comandos | 4 |
 | 6 | Pruebas de seguridad de punta a punta y prueba real | Railway y Vercel descartables; después Sistema Zona |
 | 7 | `docs/threat-model.md`, licencia, demo grabada, landing | Repo y landing el mismo día |
 
@@ -157,7 +157,9 @@ La honestidad es parte del producto. El detalle va a `docs/threat-model.md`; lo 
 ## Desarrollo
 
 ```
-make check     # gofmt, vet, tests con -race, govulncheck
+make check     # gofmt, vet, tests con -race, test-kdf y govulncheck
+make test      # tests con el tag bitgote_fastkdf (scrypt barato, solo para tests)
+make test-kdf  # sin el tag: el factor real de la bóveda y que un binario con el tag no arranque
 make build     # bin/bitgote
 make install   # a /usr/local/bin, que es de root: el agente no puede reemplazar el binario
 ```

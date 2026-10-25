@@ -2,6 +2,7 @@ package vault
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
@@ -42,6 +43,30 @@ func TestRedactorEmpty(t *testing.T) {
 	if got := string(r.Redact([]byte("hola"))); got != "hola" {
 		t.Errorf("Redact = %q, want hola", got)
 	}
+}
+
+// Redactor reads the secrets map while Put writes it; only the lock keeps
+// that safe, and only -race notices when it is missing.
+func TestRedactorConcurrentPut(t *testing.T) {
+	v := mustCreate(t, testPath(t))
+	s := mustSecret(t, "zona/prod/TOKEN", testVal)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := v.Put(s); err != nil {
+				t.Errorf("Put: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := v.Redactor(); err != nil {
+				t.Errorf("Redactor: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestRedactorClosed(t *testing.T) {

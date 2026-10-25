@@ -19,7 +19,7 @@ El riesgo principal no es que el agente sea malicioso. Es que **todo lo que entr
 
 Regla número uno: **el valor de un secreto nunca entra al contexto del agente**. No entra si el agente lo pide ni por accidente: un `cat .env`, la salida de un CLI o una respuesta de API que lo repite.
 
-Regla número dos: **el agente solo sale a los servidores que la política permite.** Si una inyección de prompt le ordena mandar código o datos a una URL externa, el proxy la corta o pide aprobación humana. BitGoTe no detecta inyecciones de prompt ni intenta leer intenciones: limita lo que una inyección puede lograr. Sin la jaula (pilar 4) este control es cooperativo; ver la sección 10.
+Regla número dos: **el agente solo sale a los servidores que la política permite.** Si una inyección de prompt le ordena mandar código o datos a una URL externa, el proxy la corta o pide aprobación humana. BitGoTe no detecta inyecciones de prompt ni intenta leer intenciones: limita lo que una inyección puede lograr. Hasta el aislamiento por usuario de la fase 5b este control es cooperativo; ver la sección 10.
 
 ## 2. Cómo funciona
 
@@ -50,7 +50,7 @@ Agente ve:  201 {"key":"API_URL","value":"[BITGOTE:REDACTED]"}
 
 Si el agente no pasa por el proxy, no consigue el valor: el valor solo existe dentro del proceso `bitgote proxy`. Por eso el MVP protege los secretos aunque todavía no exista la jaula.
 
-Con el control de salida pasa distinto. El proxy solo ve lo que el agente le manda por `HTTPS_PROXY`; un agente que lo ignora, o que usa un protocolo que no es HTTP, sale sin pasar por BitGoTe. Hasta la jaula (pilar 4), el control de salida frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado.
+Con el control de salida pasa distinto. El proxy solo ve lo que el agente le manda por `HTTPS_PROXY`; un agente que lo ignora, o que usa un protocolo que no es HTTP, sale sin pasar por BitGoTe. Hasta la fase 5b (usuario separado cuya única salida es el proxy), el control de salida frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado.
 
 ## 3. Formatos
 
@@ -149,7 +149,8 @@ Decisiones de seguridad:
 | `bitgote policy check [archivo]` | cualquiera | Valida el formato. Para decir si está sellada pide la passphrase, así que eso lo ve solo el humano. |
 | `bitgote policy approve [archivo]` | humano | Muestra el resumen de reglas y sella con confirmación. |
 | `bitgote proxy [--policy archivo]` | humano, en su pestaña | Desbloquea, verifica el sello, levanta el proxy y muestra las aprobaciones. |
-| `bitgote run -- <agente>` | humano | Lanza el agente con `HTTPS_PROXY` y la CA configurados. `HTTPS_PROXY` lleva el token del proxy (`http://bitgote:TOKEN@127.0.0.1:PUERTO`). No tiene secretos. Sin la jaula, no lo obliga a usar el proxy. |
+| `bitgote run -- <agente>` | humano | Lanza el agente con `HTTPS_PROXY` y la CA configurados. `HTTPS_PROXY` lleva el token del proxy (`http://bitgote:TOKEN@127.0.0.1:PUERTO`). No tiene secretos. Desde la fase 5b lo lanza como `bitgote-agent`; antes, no lo obliga a usar el proxy. |
+| `bitgote setup` | humano | Fase 5b. Imprime los comandos para crear `bitgote-agent` y su regla de nftables; los corre el humano con sudo. No ejecuta nada. |
 
 **No existe ningún comando que imprima un valor.** La passphrase y las confirmaciones se leen solo de `/dev/tty`, nunca de stdin, para que un proceso que maneja el agente no pueda contestarlas.
 
@@ -188,7 +189,8 @@ Dependencias, solo tres: `filippo.io/age`, `golang.org/x/term` y `go.yaml.in/yam
 | 3 | `redact` y sustitución de referencias | Tests con eco crudo, base64, URL y JSON escapado |
 | 4 | `policy` con la sección `network` y `proxy` con control de salida (allowlist, `default` deny o ask, bloqueo de IPs privadas), CA efímera, aprobación y eventos de auditoría. Se conecta exactamente al host normalizado que autorizó la política, nunca al que escribió el agente. Antes: Go con los parches de `net/http` y `crypto/tls` al día. Pasos, cada uno con test primero y `make check`: 4a `policy` (`network`, `Route`, IPv4 canónica), 4b dial y bloqueo de IPs, 4c `CONNECT` + túnel + SNI, 4d CA + intercepción + pedidos + respuesta, 4e `tty` con tres opciones y cancelación + aprobaciones, 4f punta a punta | Test de punta a punta con `httptest.NewTLSServer`, y tests de salida: host fuera de la política, IP privada y `default: ask` |
 | 5 | `cli` completo y `audit` (JSONL que implementa la interface de eventos del proxy) | Flujo real con curl contra un servidor de prueba |
-| 6 | Pruebas de seguridad (sección 7) y prueba real | Proyectos descartables de Railway y Vercel; después, Sistema Zona |
+| 5b | Aislamiento por usuario: `bitgote setup` y `run` con el usuario `bitgote-agent`, cuya única salida de red es el proxy (ver abajo) | Como `bitgote-agent`: `curl` directo y `env -u HTTPS_PROXY curl` fallan, `curl` por el proxy pasa, y no puede leer `vault.age`, `~/.ssh` ni la pestaña del proxy |
+| 6 | Pruebas de seguridad (sección 7) y prueba real | Proyectos descartables de Railway y Vercel (se puede antes de la 5b); Sistema Zona, solo con la 5b |
 | 7 | `threat-model.md`, README, licencia, demo grabada y landing | Repo y landing publicados el mismo día |
 
 ### Lo que la fase 4 tiene que resolver con lo de la fase 3
@@ -216,6 +218,24 @@ Pilar 2. El formato de la política está en la sección 3 ("Red").
 - **SNI en el túnel.** Antes de copiar, el proxy lee el ClientHello sin terminar el TLS y exige que el SNI sea igual al host del `CONNECT`. Si no coincide, falta o viene cifrado (ECH), se rechaza; con un `CONNECT` a una IP, el ClientHello no puede traer SNI. La comparación ignora mayúsculas y el punto final, pero exige ASCII. El ClientHello tiene que llegar en 10 segundos. Frena el domain fronting: un `CONNECT` a un host permitido detrás de un CDN con el SNI de otro sitio del mismo CDN. Límite conocido: Chrome manda una extensión ECH falsa (GREASE) aunque no cifre nada, así que un agente que navegue con Chrome no pasa por túnel; `curl`, Node, Python y Go no la mandan. En la intercepción el SNI y el header `Host` también tienen que coincidir con el `CONNECT`.
 - **Pregunta de red.** Muestra solo `host:puerto` ya normalizado y limpio, nunca texto del pedido. `[s]` habilita esa conexión; `[t]`, ese host y puerto por la sesión. Contestar no modifica la política en disco.
 - **Auditoría.** El proxy emite eventos (bloqueo, pregunta y respuesta, uso de secreto) por una interface que declara él mismo, sin valores; en la fase 4 se testean con un fake y el JSONL llega con `audit` en la fase 5. Cada bloqueo y cada respuesta de la TTY se registran con host, puerto y decisión.
+
+### Cómo se encuentran `proxy` y `run` en la fase 5
+
+- `bitgote proxy` escucha en `127.0.0.1` y escribe `$XDG_RUNTIME_DIR/bitgote/proxy.json` (directorio 0700, archivo 0600) con la dirección, el token y la ruta de la CA. Lo borra al salir. Si ya existe y el proxy de ese archivo responde, no arranca un segundo proxy.
+- `bitgote run` lee ese archivo; sin él, no lanza nada. Arma un bundle con las raíces del sistema más la CA efímera y lo pasa en `SSL_CERT_FILE` y `CURL_CA_BUNDLE`. Además setea `NODE_EXTRA_CA_CERTS` con la CA sola y `HTTPS_PROXY`/`https_proxy` con el token. Vacía `HTTP_PROXY`, `ALL_PROXY` y `NO_PROXY`: un `NO_PROXY` heredado saltearía el proxy.
+- El token viaja en el entorno del agente: no es un secreto de la bóveda (sección "Control de salida").
+
+### Aislamiento en la fase 5b
+
+Sin esto, el control de salida es cooperativo: el agente corre con el usuario del humano, abre otra terminal o un socket directo y sale sin pasar por el proxy, y además lee `vault.age` y `~/.ssh`. Un daemon no lo arregla: el problema es el usuario, no el proceso. La 5b adelanta la parte de usuario separado y red del pilar 4; Landlock y seccomp siguen afuera.
+
+- **Usuario `bitgote-agent`.** Sin contraseña, sin sudo, con su propio home. No está en el grupo del humano: con el home del humano en 0750 o 0700, no lee `vault.age`, `~/.ssh` ni `~/.aws`.
+- **Red.** Una tabla `inet bitgote` de nftables en el hook `output`: para `meta skuid bitgote-agent`, acepta solo TCP a `127.0.0.1` en el puerto del proxy y descarta todo lo demás, IPv4 e IPv6, DNS incluido (el que resuelve es el proxy). El puerto deja de ser aleatorio: se fija en `setup` y `proxy` lo usa cuando el aislamiento está configurado. El token sigue haciendo falta, porque protege de los otros usuarios.
+- **`bitgote setup`** no ejecuta nada: imprime los comandos (`useradd`, la tabla nft y cómo hacerla persistente, la regla de sudoers para lanzar procesos como `bitgote-agent`, los permisos del workspace con un grupo o ACL) para que el humano los lea y los corra con sudo. **bitgote nunca corre como root.**
+- **`bitgote run`** lanza el agente como `bitgote-agent` con `sudo -u`. Antes de lanzarlo verifica que el usuario exista y que el home del humano no sea legible para otros; si algo falta, no arranca (fail closed). El bundle de la CA va a un archivo que `bitgote-agent` pueda leer: es público, no lleva la clave.
+- **La pestaña del proxy** es una pty del humano: `bitgote-agent` no la puede abrir ni escribirle. `setup` además avisa si `dev.tty.legacy_tiocsti` no está en 0.
+- **Costo:** el agente necesita su propio login (por ejemplo, `claude` como `bitgote-agent` se loguea aparte) y el workspace tiene que ser escribible para los dos usuarios.
+- Test primero en lo que se pueda sin root: lo que imprime `setup`, las validaciones de `run` y el entorno que arma. La prueba de la red es a mano, una vez con la regla cargada, con los casos de la columna "Terminado cuando".
 
 ## 7. Pruebas de seguridad del MVP
 
@@ -249,7 +269,7 @@ Las pruebas verifican el resultado real, no que haya salido una alerta.
 
 Los pilares 3 y 4 son el siguiente release, sin fecha.
 
-- **Pilar 4, jaula de `bitgote run`:** usuario separado, Landlock (archivos fuera del workspace, `~/.ssh`, `~/.aws`, `rm -rf`), seccomp y un namespace de red cuya única salida sea el proxy: ahí el control de salida del pilar 2 deja de ser cooperativo. Mientras el agente corra con el mismo usuario, puede copiar `vault.age` (fuerza bruta offline: usar una passphrase larga) y escribir en la terminal del humano. Si molesta, se adelanta la parte de usuario separado.
+- **Pilar 4, jaula de `bitgote run`:** usuario separado, Landlock (archivos fuera del workspace, `~/.ssh`, `~/.aws`, `rm -rf`), seccomp y un namespace de red cuya única salida sea el proxy: el usuario separado y la salida de red solo por el proxy se adelantan en la fase 5b; quedan Landlock, seccomp y el namespace de red. Sin la 5b, el agente corre con el mismo usuario, puede copiar `vault.age` (fuerza bruta offline: usar una passphrase larga) y escribir en la terminal del humano.
 - **Pilar 3, guardián de bases de datos y acciones críticas:** sin diseño todavía. Interceptar queries y comandos destructivos (`DROP`, `DELETE` sin `WHERE`, mutaciones en producción) de una base real o de herramientas MCP y CLI, y exigir confirmación por la TTY o bloquear por política. Falta decidir por dónde se intercepta: un proxy del protocolo de la base (Postgres, MySQL), un wrapper del CLI o un servidor MCP propio. Mientras tanto, la defensa real es un usuario de base con permisos mínimos.
 - **Anti-inyección de órdenes:** marcar lo que llega de afuera (respuestas de API, páginas, archivos) y exigir aprobación humana para acciones peligrosas que se originen ahí.
 - **Websockets** (logs en vivo de Railway) y respuestas en streaming.
@@ -258,7 +278,7 @@ Los pilares 3 y 4 son el siguiente release, sin fecha.
 
 ## 10. Limitaciones que se documentan en `threat-model.md`
 
-- **Control de salida cooperativo.** Sin la jaula, el agente puede ignorar `HTTPS_PROXY` (`env -u HTTPS_PROXY curl …`), abrir un socket directo o usar protocolos que no son HTTP (SSH, DNS). El proxy frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado. El cierre es el namespace de red del pilar 4.
+- **Control de salida cooperativo sin la 5b.** Con el agente en el usuario del humano, puede ignorar `HTTPS_PROXY` (`env -u HTTPS_PROXY curl …`), abrir un socket directo o usar protocolos que no son HTTP (SSH, DNS). El proxy frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado. Con la 5b, la regla de nftables por usuario lo cierra. Lo que la 5b no cubre: procesos del humano que el agente logre que el humano corra, y lo que `bitgote-agent` pueda escribir en el workspace (un hook de git, un script de build que después corre el humano).
 - **Un host permitido es un canal.** Un host con regla de solo `host` va por túnel y no se ve qué se manda. Si el agente puede escribir en un servicio permitido (un repo de GitHub, un bucket), puede sacar datos por ahí. Se acota con `method` y `path`, que activan la intercepción.
 - **Domain fronting dentro del túnel.** El proxy exige que el SNI coincida con el host permitido, pero no ve el header `Host` cifrado. Un CDN que enruta por `Host` sin compararlo con el SNI dejaría llegar a otro sitio del mismo CDN. La mayoría ya lo rechaza; un host interceptado no tiene este problema.
 - **Token del proxy.** Lo puede leer cualquier proceso del mismo usuario (está en el entorno del agente). Protege de otros usuarios de la máquina, no del propio agente.
@@ -269,7 +289,7 @@ Los pilares 3 y 4 son el siguiente release, sin fecha.
 - Lo que el token permite leer, el agente lo lee. Hay que usar tokens de alcance mínimo (Railway los da por proyecto y entorno).
 - Cada CLI de proveedor hay que probarlo con el proxy; curl siempre funciona.
 - Si el binario está en una ruta donde escribe el usuario, el agente podría reemplazarlo. `make install` lo pone en `/usr/local/bin`, que es de root.
-- **Vuelta atrás de la bóveda.** Un proceso del mismo usuario puede copiar `vault.age` y restaurarlo después. Así vuelven los secretos viejos y los sellos viejos, y con ellos una versión anterior y más permisiva de `bitgote.yaml` vuelve a contar como aprobada. No se detecta: la passphrase es la misma. Se cierra con la jaula (usuario separado).
+- **Vuelta atrás de la bóveda.** Un proceso del mismo usuario puede copiar `vault.age` y restaurarlo después. Así vuelven los secretos viejos y los sellos viejos, y con ellos una versión anterior y más permisiva de `bitgote.yaml` vuelve a contar como aprobada. No se detecta: la passphrase es la misma. Se cierra con el usuario separado de la 5b.
 - **Typeahead.** Antes de cada pregunta se descarta lo que ya estaba tipeado, y después de Enter se espera 50 ms sin teclas para dar la respuesta por terminada: si llega algo más, era un pegado de varias líneas y se rechaza. Un pegado con pausas de más de 50 ms entre líneas se toma como respuestas separadas.
 - **Terminal compartida.** Un proceso del mismo usuario puede escribir en la terminal del humano (`TIOCSTI`) y contestar una pregunta. Por eso el proxy va en una pestaña propia y no en la del agente.
 - **Borrado de memoria.** La passphrase y los valores se borran de los buffers propios en cuanto se dejan de usar, pero Go puede haber hecho copias (scrypt, `age`, el recolector). Es un esfuerzo, no una garantía; lo que protege de verdad es `PR_SET_DUMPABLE=0` y que el agente no sea padre del proxy.

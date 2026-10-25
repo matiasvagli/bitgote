@@ -389,6 +389,7 @@ Falsos positivos:
 - **Formato de referencias:** confirmar `{{bitgote:proyecto/entorno/VARIABLE}}`.
 - **Cómo pide el agente las acciones:** comando `bitgote push`, servidor MCP propio de BitGoTe, o ambos.
 - **Licencia** del núcleo open source.
+- **Transacciones cripto (idea, sin decidir):** el mismo patrón podría servir para que un agente de IA pida firmar o enviar una transacción sin ver nunca la llave privada, igual que hoy usa un token sin leerlo. Habría que evaluar qué cambia: un movimiento de fondos es irreversible, así que la aprobación humana por `/dev/tty` pesaría más. Si se avanza, el parecido del nombre con BitGo (empresa de custodia cripto) deja de ser una anécdota y hay que revisarlo. Se retoma más adelante; no entra en el MVP.
 - **Nombre:** decidido el 24/10/2026: BitGoTe (antes BIGOTE). Bit de tráfico, Go del lenguaje, Te de terminal. Google lo corrige a "BitGo" (empresa de custodia cripto); como apunta a un nicho de programadores, se acepta.
 
 ---

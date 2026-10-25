@@ -161,6 +161,11 @@ func findUses(hdr http.Header, body []byte) ([]use, []secret.Ref, error) {
 // body with its values, then asks the human for each reference. The
 // values are wiped on the way out; the body only once it is sent.
 func (s *Server) substitute(r *http.Request, host, path string, hdr http.Header, body []byte, uses []use, refs []secret.Ref) (_ []byte, err error) {
+	// Before revealing anything or asking the human about a send that can't
+	// be recorded. The check that closes the window is the last one.
+	if !s.events.Healthy() {
+		return nil, withStatus(http.StatusServiceUnavailable, ErrAuditDown)
+	}
 	how := make(map[secret.Ref]policy.Approval)
 	for _, u := range uses {
 		a, err := s.policy.Authorize(u.ref, policy.Use{Host: host, Method: r.Method, Path: path, In: u.in})
@@ -217,6 +222,11 @@ func (s *Server) substitute(r *http.Request, host, path string, hdr http.Header,
 	}
 	for _, ref := range refs {
 		s.events.Record(Event{Kind: EventSecret, Host: host, Ref: ref.String(), Method: r.Method, Path: path})
+	}
+	// Record is synchronous: if it couldn't write, it already shows here, and
+	// the value in out stays in the proxy.
+	if !s.events.Healthy() {
+		return nil, withStatus(http.StatusServiceUnavailable, ErrAuditDown)
 	}
 	return out, nil
 }

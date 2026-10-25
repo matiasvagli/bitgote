@@ -79,15 +79,35 @@ var (
 	alwaysRef = secret.Ref{Project: "demo", Env: "prod", Name: "ALWAYS"}
 )
 
+// fakeEvents keeps what is recorded. It stays healthy until down is called
+// or until it records an event of kind breakOn, like a log that fails on a
+// write.
 type fakeEvents struct {
-	mu     sync.Mutex
-	events []Event
+	mu      sync.Mutex
+	events  []Event
+	broken  bool
+	breakOn EventKind
 }
 
 func (f *fakeEvents) Record(e Event) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, e)
+	if f.breakOn != "" && e.Kind == f.breakOn {
+		f.broken = true
+	}
+}
+
+func (f *fakeEvents) Healthy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.broken
+}
+
+func (f *fakeEvents) down() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = true
 }
 
 func (f *fakeEvents) got() []Event {

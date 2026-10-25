@@ -29,4 +29,5 @@ var (
 	ErrTooLarge      = errors.New("body larger than the proxy can check")
 	ErrCompressed    = errors.New("upstream response is compressed")
 	ErrUpstream      = errors.New("upstream request failed")
+	ErrAuditDown     = errors.New("audit log is not working, secrets are not sent")
 )

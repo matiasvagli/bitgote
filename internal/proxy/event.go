@@ -28,6 +28,15 @@ type Event struct {
 
 // recorder receives the proxy's events. Record is called from many
 // connections at once.
+//
+// Record has no error: a recorder that fails goes unhealthy and stays so.
+// Healthy is how the proxy finds out, and it is what keeps a value from
+// leaving without a trace: stopping the listener is asynchronous and doesn't
+// reach the connections already open, so the request being served when the
+// log fails would still go out. Before a request carries a secret, and again
+// after the event that says so is recorded, the proxy asks Healthy and
+// refuses to send if it is false.
 type recorder interface {
 	Record(Event)
+	Healthy() bool
 }

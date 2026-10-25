@@ -130,3 +130,15 @@ func isYes(answer []byte) bool {
 	}
 	return false
 }
+
+// parseChoice reads an answer to Approve.
+func parseChoice(answer []byte) Choice {
+	if isYes(answer) {
+		return ChoiceOnce
+	}
+	switch strings.ToLower(strings.TrimSpace(string(answer))) {
+	case "t", "toda":
+		return ChoiceSession
+	}
+	return ChoiceNo
+}

@@ -23,7 +23,7 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 		s.deny(w, host, http.StatusInternalServerError, err)
 		return
 	}
-	up, conn, brw, ok := s.open(w, r, host)
+	up, conn, brw, ok := s.open(w, r, host, true)
 	if !ok {
 		return
 	}

@@ -8,6 +8,7 @@
 package tty
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ import (
 	"golang.org/x/term"
 )
 
-// maxAnswer is the longest answer Confirm takes.
+// maxAnswer is the longest answer Confirm and Approve take.
 const maxAnswer = 64
 
 // settle is how long the terminal must stay quiet for its input queue to
@@ -70,7 +71,7 @@ func (t *Terminal) Print(text string) error {
 func (t *Terminal) ReadHidden(prompt string, limit int) ([]byte, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.ask(prompt, nil, limit)
+	return t.ask(context.Background(), prompt, nil, limit)
 }
 
 // Confirm asks question and reports whether the human answered "s", "si" or
@@ -78,23 +79,59 @@ func (t *Terminal) ReadHidden(prompt string, limit int) ([]byte, error) {
 // characters or more than one line. It fails with ErrInterrupted on ^C,
 // ErrCanceled on ^D, or a terminal error.
 func (t *Terminal) Confirm(question string) (bool, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	answer, err := t.ask(question, t.f, maxAnswer)
-	switch {
-	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrTooLong), errors.Is(err, ErrMultiline):
-		return false, nil
-	case err != nil:
+	answer, err := t.reply(context.Background(), question)
+	if err != nil {
 		return false, err
 	}
 	return isYes(answer), nil
 }
 
+// Choice is the human's answer to Approve. The zero value is no.
+type Choice int
+
+const (
+	ChoiceNo      Choice = iota
+	ChoiceOnce           // "s", "si" or "sí"
+	ChoiceSession        // "t" or "toda"
+)
+
+// Approve asks question and reads one of three answers, in any case: "s",
+// "si" or "sí" for once, "t" or "toda" for the whole session and anything
+// else for no. Like Confirm, an answer that isn't clean is no, and it fails
+// the same way on ^C and ^D.
+//
+// Once ctx is done Approve stops waiting for the answer and fails with
+// ctx's error. If ctx is done before its turn comes, behind another
+// question, the question is never shown.
+func (t *Terminal) Approve(ctx context.Context, question string) (Choice, error) {
+	answer, err := t.reply(ctx, question)
+	if err != nil {
+		return ChoiceNo, err
+	}
+	return parseChoice(answer), nil
+}
+
+// reply asks question and returns the answer, empty if it has control
+// characters, is too long or goes on past Enter.
+func (t *Terminal) reply(ctx context.Context, question string) ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	answer, err := t.ask(ctx, question, t.f, maxAnswer)
+	switch {
+	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrTooLong), errors.Is(err, ErrMultiline):
+		return nil, nil
+	}
+	return answer, err
+}
+
 // ask shows prompt and reads the answer with the terminal in raw mode. In
 // raw mode ^C arrives as a key, instead of killing the process and leaving
 // echo off, and nothing typed before the prompt or after Enter is taken as
-// the answer.
-func (t *Terminal) ask(prompt string, echo io.Writer, limit int) (line []byte, err error) {
+// the answer. Once ctx is done, it stops waiting and fails with ctx's error.
+func (t *Terminal) ask(ctx context.Context, prompt string, echo io.Writer, limit int) (line []byte, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var old *term.State
 	err = t.control(func(fd int) (err error) {
 		old, err = term.MakeRaw(fd)
@@ -115,10 +152,15 @@ func (t *Terminal) ask(prompt string, echo io.Writer, limit int) (line []byte, e
 	if _, err := t.discard(); err != nil {
 		return nil, err
 	}
+	// After discard, which sets deadlines of its own.
+	defer t.cancelRead(ctx)()
 	if _, err := io.WriteString(t.f, toRaw(cleanText(prompt))); err != nil {
 		return nil, err
 	}
 	line, err = readLine(&byteReader{f: t.f}, echo, limit)
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	_, werr := io.WriteString(t.f, "\r\n")
 	// The rest of a multi-line paste: left there, the shell would run it and
 	// keep it in its history once bitgote exits.
@@ -157,6 +199,23 @@ func (t *Terminal) discard() (bool, error) {
 			return more, nil
 		case err != nil:
 			return more, err
+		}
+	}
+}
+
+// cancelRead makes the pending read fail once ctx is done, until the
+// returned function is called. A ctx already done fails it at once.
+func (t *Terminal) cancelRead(ctx context.Context) (stop func()) {
+	fired := make(chan struct{})
+	stopFunc := context.AfterFunc(ctx, func() {
+		t.f.SetReadDeadline(time.Now())
+		close(fired)
+	})
+	return func() {
+		// A deadline set late would cut the next question short. The one
+		// left here is cleared by the next discard.
+		if !stopFunc() {
+			<-fired
 		}
 	}
 }

@@ -20,18 +20,27 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	case policy.RouteDeny:
 		s.deny(w, host, http.StatusForbidden, err)
 	case policy.RouteTunnel:
-		s.tunnel(w, r, host)
+		s.tunnel(w, r, host, true)
 	case policy.RouteIntercept:
 		s.intercept(w, r, host)
+	case policy.RouteAsk:
+		// Before the lookup: looking up a name can already carry data
+		// out. A yes doesn't lift the block on private addresses.
+		if err := s.approvals.approveHost(r.Context(), host); err != nil {
+			s.deny(w, host, http.StatusForbidden, err)
+			return
+		}
+		s.tunnel(w, r, host, false)
 	default:
-		s.deny(w, host, http.StatusNotImplemented, ErrRouteUnsupported)
+		s.deny(w, host, http.StatusForbidden, policy.ErrHostNotAllowed)
 	}
 }
 
 // tunnel connects to host, answers 200 and copies bytes both ways once the
-// client's TLS hello names that same host.
-func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string) {
-	up, conn, brw, ok := s.open(w, r, host)
+// client's TLS hello names that same host. listed says the policy names
+// host, as the dialer wants it.
+func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string, listed bool) {
+	up, conn, brw, ok := s.open(w, r, host, listed)
 	if !ok {
 		return
 	}
@@ -53,8 +62,8 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string) {
 
 // open connects to host and takes over the client's connection, which
 // hasn't been answered yet. On failure it answers the CONNECT itself.
-func (s *Server) open(w http.ResponseWriter, r *http.Request, host string) (up, conn net.Conn, brw *bufio.ReadWriter, ok bool) {
-	up, err := s.dial.DialContext(r.Context(), host, true)
+func (s *Server) open(w http.ResponseWriter, r *http.Request, host string, listed bool) (up, conn net.Conn, brw *bufio.ReadWriter, ok bool) {
+	up, err := s.dial.DialContext(r.Context(), host, listed)
 	if err != nil {
 		code := http.StatusBadGateway
 		if errors.Is(err, ErrBlockedAddr) {

@@ -124,3 +124,19 @@ func TestIsYes(t *testing.T) {
 		}
 	}
 }
+
+func TestParseChoice(t *testing.T) {
+	tests := []struct {
+		in   string
+		want Choice
+	}{
+		{"s", ChoiceOnce}, {"Sí", ChoiceOnce}, {" si ", ChoiceOnce},
+		{"t", ChoiceSession}, {"T", ChoiceSession}, {"toda", ChoiceSession}, {" Toda ", ChoiceSession},
+		{"", ChoiceNo}, {"n", ChoiceNo}, {"no", ChoiceNo}, {"ts", ChoiceNo}, {"todas", ChoiceNo}, {"y", ChoiceNo},
+	}
+	for _, tt := range tests {
+		if got := parseChoice([]byte(tt.in)); got != tt.want {
+			t.Errorf("parseChoice(%q) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}

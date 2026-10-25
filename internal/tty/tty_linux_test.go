@@ -117,9 +117,10 @@ func (p *pty) waitOutput(t *testing.T, want string) {
 }
 
 type answer struct {
-	line []byte
-	yes  bool
-	err  error
+	line   []byte
+	yes    bool
+	choice Choice
+	err    error
 }
 
 func (p *pty) readHidden(prompt string, max int) <-chan answer {

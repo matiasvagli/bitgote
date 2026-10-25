@@ -124,6 +124,10 @@ func TestProxyConnect(t *testing.T) {
 		wantDials []string
 		wantHost  string
 		wantErr   error
+		// With askPolicy
+		answers     []Answer
+		approverErr error
+		wantAsks    []string
 	}{
 		{name: "allowed", target: "example.com:443", want: http.StatusOK,
 			wantLooks: []string{"ip example.com"}, wantDials: []string{"tcp 93.184.215.14:443"}},
@@ -138,9 +142,35 @@ func TestProxyConnect(t *testing.T) {
 			wantLooks: []string{"ip example.com"}, wantDials: []string{"tcp 93.184.215.14:443"}, wantHost: "example.com"},
 		{name: "secret host", target: "api.secret.com:443", want: http.StatusOK,
 			wantLooks: []string{"ip api.secret.com"}, wantDials: []string{secretIP}},
-		// Until approvals of hosts exist, that route fails closed.
-		{name: "ask", policy: askPolicy, target: "evil.com:443", want: http.StatusNotImplemented,
-			wantHost: "evil.com", wantErr: ErrRouteUnsupported},
+		// The human is asked before the name is looked up: a lookup can
+		// already carry data out.
+		{name: "ask, no", policy: askPolicy, target: "ask.secret.com:443", want: http.StatusForbidden,
+			wantAsks: []string{"ask.secret.com"}, wantHost: "ask.secret.com", wantErr: ErrHostNotApproved},
+		{name: "ask, once", policy: askPolicy, target: "ask.secret.com:443", answers: []Answer{AnswerOnce}, want: http.StatusOK,
+			wantAsks: []string{"ask.secret.com"}, wantLooks: []string{"ip ask.secret.com"}, wantDials: []string{"tcp 93.184.215.16:443"}},
+		{name: "ask, session", policy: askPolicy, target: "Ask.Secret.com:443", answers: []Answer{AnswerSession}, want: http.StatusOK,
+			wantAsks: []string{"ask.secret.com"}, wantLooks: []string{"ip ask.secret.com"}, wantDials: []string{"tcp 93.184.215.16:443"}},
+		{name: "ask, other port", policy: askPolicy, target: "ask.secret.com:8443", answers: []Answer{AnswerOnce}, want: http.StatusOK,
+			wantAsks: []string{"ask.secret.com:8443"}, wantLooks: []string{"ip ask.secret.com"}, wantDials: []string{"tcp 93.184.215.16:8443"}},
+		{name: "ask, approver fails", policy: askPolicy, target: "ask.secret.com:443", approverErr: errors.New("no tty"),
+			want: http.StatusForbidden, wantAsks: []string{"ask.secret.com"}, wantHost: "ask.secret.com", wantErr: ErrHostNotApproved},
+		// A yes doesn't lift the block on private addresses.
+		{name: "ask, approved but resolves to loopback", policy: askPolicy, target: "rebind.example.net:443",
+			answers: []Answer{AnswerSession}, want: http.StatusForbidden, wantAsks: []string{"rebind.example.net"},
+			wantLooks: []string{"ip rebind.example.net"}, wantHost: "rebind.example.net", wantErr: ErrBlockedAddr},
+		// Only the policy can list a local IP literal; the human can't.
+		{name: "ask, approved private literal", policy: askPolicy, target: "10.0.0.5:443",
+			answers: []Answer{AnswerOnce}, want: http.StatusForbidden, wantAsks: []string{"10.0.0.5"},
+			wantHost: "10.0.0.5", wantErr: ErrBlockedAddr},
+		{name: "ask, approved metadata literal", policy: askPolicy, target: "169.254.169.254:80",
+			answers: []Answer{AnswerOnce}, want: http.StatusForbidden, wantAsks: []string{"169.254.169.254:80"},
+			wantHost: "169.254.169.254:80", wantErr: ErrBlockedAddr},
+		{name: "ask, approved public literal", policy: askPolicy, target: "93.184.215.20:443",
+			answers: []Answer{AnswerOnce}, want: http.StatusOK, wantAsks: []string{"93.184.215.20"},
+			wantDials: []string{"tcp 93.184.215.20:443"}},
+		{name: "ask, in policy", policy: askPolicy, target: "example.com:443", want: http.StatusOK,
+			wantLooks: []string{"ip example.com"}, wantDials: []string{"tcp 93.184.215.14:443"}},
+		{name: "ask, invalid host", policy: askPolicy, target: "127.1:443", want: http.StatusForbidden, wantErr: policy.ErrHostNotAllowed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +180,8 @@ func TestProxyConnect(t *testing.T) {
 			}
 			h := newHarness(t, src)
 			h.net.fail = tt.fail
+			h.approver.answers = tt.answers
+			h.approver.err = tt.approverErr
 			auth := goodAuth
 			if tt.auth != "" {
 				auth = tt.auth
@@ -157,6 +189,9 @@ func TestProxyConnect(t *testing.T) {
 			resp, _ := h.send(t, connectReq(tt.target, auth))
 			if resp.StatusCode != tt.want {
 				t.Fatalf("status = %d, want %d", resp.StatusCode, tt.want)
+			}
+			if got := h.approver.gotHosts(); !slices.Equal(got, tt.wantAsks) {
+				t.Errorf("asked about %v, want %v", got, tt.wantAsks)
 			}
 			if got := h.res.got(); !slices.Equal(got, tt.wantLooks) {
 				t.Errorf("lookups = %v, want %v", got, tt.wantLooks)

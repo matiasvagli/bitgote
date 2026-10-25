@@ -127,15 +127,24 @@ func TestInterceptSecrets(t *testing.T) {
 			if tt.wantBody != "" && (s.Body != tt.wantBody || s.Length != int64(len(tt.wantBody))) {
 				t.Errorf("upstream body = %q (length %d), want %q", s.Body, s.Length, tt.wantBody)
 			}
-			// One secret event per reference, between intercept and request.
+			// Between intercept and request, every answer and then one
+			// secret event per reference.
 			events := h.events.got()
 			checkNoToken(t, events)
-			var want []Event
-			for _, p := range tt.wantPrompts {
-				want = append(want, Event{Kind: EventSecret, Host: p.Host, Ref: p.Ref.String(), Method: p.Method, Path: p.Path})
+			var want, secrets []Event
+			for i, p := range tt.wantPrompts {
+				reason := "once"
+				if tt.answers[i] == AnswerSession && !p.Always {
+					reason = "session"
+				}
+				e := Event{Kind: EventApproval, Host: p.Host, Ref: p.Ref.String(), Method: p.Method, Path: p.Path, Reason: reason}
+				want = append(want, e)
+				e.Kind, e.Reason = EventSecret, ""
+				secrets = append(secrets, e)
 			}
+			want = append(want, secrets...)
 			if got := events[1 : len(events)-1]; !slices.Equal(got, want) {
-				t.Errorf("secret events = %+v, want %+v", got, want)
+				t.Errorf("events = %+v, want %+v", got, want)
 			}
 		})
 	}

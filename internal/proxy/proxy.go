@@ -92,7 +92,7 @@ func New(cfg Config) (*Server, error) {
 		ca:            authority,
 		secrets:       cfg.Secrets,
 		redactor:      cfg.Redactor,
-		approvals:     newApprovals(cfg.Approver),
+		approvals:     newApprovals(cfg.Approver, cfg.Events),
 		upstreamRoots: cfg.UpstreamRoots,
 		maxBody:       redact.MaxInput,
 	}, nil

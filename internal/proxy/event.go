@@ -9,6 +9,7 @@ const (
 	EventIntercept EventKind = "intercept" // TLS opened; each request is checked
 	EventSecret    EventKind = "secret"    // Ref's value went to Host in a request
 	EventRequest   EventKind = "request"   // a request went to Host and got Status
+	EventApproval  EventKind = "approval"  // the human answered Reason about Host, or Ref on Host
 )
 
 // Event is what the proxy reports for the audit log. It names hosts,

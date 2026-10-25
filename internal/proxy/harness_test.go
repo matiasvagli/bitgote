@@ -63,6 +63,8 @@ network:
     - host: UPSTREAM
 `
 
+// askPolicy asks about hosts outside the policy, such as ask.secret.com
+// and rebind.example.net, which resolves to loopback.
 const askPolicy = testPolicy + "  default: ask\n"
 
 // The vault's values. They must never show up anywhere but upstream.
@@ -189,6 +191,8 @@ func newHarness(t *testing.T, src string) *harness {
 		"example.com":        addrs("93.184.215.14"),
 		"rebind.example.com": addrs("127.0.0.1"),
 		"api.secret.com":     addrs("93.184.215.15"),
+		"ask.secret.com":     addrs("93.184.215.16"),
+		"rebind.example.net": addrs("127.0.0.1"),
 	}}
 	h.net = &fakeNet{to: up}
 	h.srv.dial = &dialer{resolver: h.res, dial: h.net.dial}
@@ -235,7 +239,12 @@ func (c bufConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 // send writes a raw request to the proxy and reads its response.
 func (h *harness) send(t *testing.T, raw string) (*http.Response, net.Conn) {
 	t.Helper()
-	c, err := net.Dial("tcp", h.proxy.Listener.Addr().String())
+	return sendTo(t, h.proxy.Listener.Addr().String(), raw)
+}
+
+func sendTo(t *testing.T, proxyAddr, raw string) (*http.Response, net.Conn) {
+	t.Helper()
+	c, err := net.Dial("tcp", proxyAddr)
 	if err != nil {
 		t.Fatalf("dial proxy: %v", err)
 	}
@@ -291,7 +300,12 @@ func lastEvent(t *testing.T, h *harness) Event {
 
 func proxyClient(t *testing.T, h *harness, roots *x509.CertPool) *http.Client {
 	t.Helper()
-	proxyURL := &url.URL{Scheme: "http", User: url.UserPassword("bitgote", testToken), Host: h.proxy.Listener.Addr().String()}
+	return clientVia(t, h.proxy.Listener.Addr().String(), roots)
+}
+
+func clientVia(t *testing.T, proxyAddr string, roots *x509.CertPool) *http.Client {
+	t.Helper()
+	proxyURL := &url.URL{Scheme: "http", User: url.UserPassword("bitgote", testToken), Host: proxyAddr}
 	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{RootCAs: roots}}
 	t.Cleanup(tr.CloseIdleConnections)
 	return &http.Client{

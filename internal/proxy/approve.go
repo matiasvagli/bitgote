@@ -9,14 +9,26 @@ import (
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
 
-// Answer is the human's reply to a SecretPrompt. The zero value is no.
+// Answer is the human's reply to a question about a secret or a host. The
+// zero value is no.
 type Answer int
 
 const (
 	AnswerNo      Answer = iota
-	AnswerOnce           // [s]í, this request only
-	AnswerSession        // [t]oda la sesión, for this secret on this host
+	AnswerOnce           // [s]í, this request or connection only
+	AnswerSession        // [t]oda la sesión, for this secret on this host, or for this host
 )
+
+// String names the answer for the audit log.
+func (a Answer) String() string {
+	switch a {
+	case AnswerOnce:
+		return "once"
+	case AnswerSession:
+		return "session"
+	}
+	return "no"
+}
 
 // SecretPrompt is what the human is asked before a value goes out. Method
 // and Path come from the agent, but the policy already checked them: the
@@ -31,9 +43,13 @@ type SecretPrompt struct {
 	Always bool
 }
 
-// approver asks the human. An error is a no.
+// approver asks the human. An error is a no. Once ctx is done the answer
+// no longer matters, so the question can be withdrawn.
 type approver interface {
 	ApproveSecret(ctx context.Context, p SecretPrompt) (Answer, error)
+	// ApproveHost asks about a connection to host, normalized by the
+	// policy: "name" for port 443, "name:port" otherwise.
+	ApproveHost(ctx context.Context, host string) (Answer, error)
 }
 
 type grant struct {
@@ -41,16 +57,49 @@ type grant struct {
 	host string
 }
 
-// approvals remembers the session answers. Nothing is ever approved
-// without asking first: a grant only exists after a human said [t].
+// approvals remembers the session answers and records every answer.
+// Nothing is ever approved without asking first: a grant only exists after
+// a human said [t].
 type approvals struct {
 	ask     approver
+	events  recorder
 	mu      sync.Mutex
 	session map[grant]bool
+	hosts   map[string]bool
 }
 
-func newApprovals(ask approver) *approvals {
-	return &approvals{ask: ask, session: make(map[grant]bool)}
+func newApprovals(ask approver, events recorder) *approvals {
+	return &approvals{ask: ask, events: events, session: make(map[grant]bool), hosts: make(map[string]bool)}
+}
+
+// decide turns what the approver returned into the answer that counts: an
+// error is no, and a session answer is once when only once is on offer.
+// Callers treat an unknown answer as no.
+func decide(ans Answer, err error, onceOnly bool) Answer {
+	switch {
+	case err != nil:
+		return AnswerNo
+	case ans == AnswerSession && onceOnly:
+		return AnswerOnce
+	}
+	return ans
+}
+
+// record logs the answer that counts, with the approver's error if any.
+func (a *approvals) record(e Event, ans Answer, err error) {
+	e.Kind, e.Reason = EventApproval, ans.String()
+	if err != nil {
+		e.Reason += ": " + err.Error()
+	}
+	a.events.Record(e)
+}
+
+// notApproved wraps sentinel with what was asked about and why it failed.
+func notApproved(sentinel error, what string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", sentinel, what, err)
+	}
+	return fmt.Errorf("%w: %s", sentinel, what)
 }
 
 // approve returns nil if the human allows p, now or earlier in the
@@ -62,25 +111,46 @@ func (a *approvals) approve(ctx context.Context, p SecretPrompt, how policy.Appr
 		return nil
 	}
 	ans, err := a.ask.ApproveSecret(ctx, p)
-	if err != nil {
-		return fmt.Errorf("%w: %s: %v", ErrNotApproved, p.Ref, err)
-	}
+	ans = decide(ans, err, p.Always)
+	a.record(Event{Host: p.Host, Ref: p.Ref.String(), Method: p.Method, Path: p.Path}, ans, err)
 	switch ans {
 	case AnswerSession:
-		if !p.Always {
-			a.mu.Lock()
-			a.session[g] = true
-			a.mu.Unlock()
-		}
+		a.mu.Lock()
+		a.session[g] = true
+		a.mu.Unlock()
 		return nil
 	case AnswerOnce:
 		return nil
 	}
-	return fmt.Errorf("%w: %s", ErrNotApproved, p.Ref)
+	return notApproved(ErrNotApproved, p.Ref.String(), err)
 }
 
 func (a *approvals) granted(g grant) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.session[g]
+}
+
+// approveHost returns nil if the human allows a connection to host, now or
+// earlier in the session.
+func (a *approvals) approveHost(ctx context.Context, host string) error {
+	a.mu.Lock()
+	ok := a.hosts[host]
+	a.mu.Unlock()
+	if ok {
+		return nil
+	}
+	ans, err := a.ask.ApproveHost(ctx, host)
+	ans = decide(ans, err, false)
+	a.record(Event{Host: host}, ans, err)
+	switch ans {
+	case AnswerSession:
+		a.mu.Lock()
+		a.hosts[host] = true
+		a.mu.Unlock()
+		return nil
+	case AnswerOnce:
+		return nil
+	}
+	return notApproved(ErrHostNotApproved, host, err)
 }

@@ -83,9 +83,13 @@ func (a *app) run(args []string) int {
 		return exitUsage
 	}
 	err := cmd.run(a, rest)
+	var exit ExitError
 	switch {
 	case err == nil:
 		return exitOK
+	case errors.As(err, &exit):
+		// The command run launched said how it ended; bitgote adds nothing.
+		return exit.Code
 	case errors.Is(err, ErrUsage):
 		fmt.Fprintf(a.stderr, "bitgote: %s\nuso: bitgote %s %s\n", tty.Clean(err.Error()), cmd.name, cmd.args)
 		return exitUsage

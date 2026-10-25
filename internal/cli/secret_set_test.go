@@ -1,0 +1,213 @@
+package cli
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/matiasvagli/bitgote/internal/secret"
+	"github.com/matiasvagli/bitgote/internal/tty"
+	"github.com/matiasvagli/bitgote/internal/vault"
+)
+
+const (
+	setValue = "s3cr3t-value-for-tests-1"
+	oldValue = "old-value-for-tests-0000"
+)
+
+// storedValue is what the vault holds for ref, compared without Reveal.
+func storedValue(t *testing.T, v *vault.Vault, ref, want string) (matches bool, s secret.Secret) {
+	t.Helper()
+	r, err := secret.ParseRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = v.Get(r)
+	if err != nil {
+		t.Fatalf("Get %s: %v", ref, err)
+	}
+	w, err := secret.NewValue([]byte(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Value.Equal(w), s
+}
+
+func TestSecretSetNew(t *testing.T) {
+	testEnv(t)
+	path := seedVault(t, nil)
+	term := &fakeTerminal{hidden: [][]byte{[]byte(testPass), []byte(setValue)}}
+	a, stdout, stderr := newTestApp(term)
+
+	if err := runSecretSet(a, []string{"app/prod/TOKEN"}); err != nil {
+		t.Fatalf("runSecretSet: %v", err)
+	}
+
+	ok, s := storedValue(t, reopenVault(t, path), "app/prod/TOKEN", setValue)
+	if !ok {
+		t.Error("the vault does not hold the value that was typed")
+	}
+	if s.Origin != secret.OriginSet || !s.Previous.IsZero() {
+		t.Errorf("origin = %q, previous zero = %v, want set and no previous", s.Origin, s.Previous.IsZero())
+	}
+	if len(term.hidden) != 0 || len(term.asked) != 2 {
+		t.Errorf("asked %q, want the passphrase and then the value", term.asked)
+	}
+	if !wiped(term.given) {
+		t.Error("the passphrase or the value buffer was not wiped")
+	}
+	if want := "Guardé app/prod/TOKEN. No se muestra.\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for name, out := range map[string]string{"stdout": stdout.String(), "stderr": stderr.String(), "terminal": term.out.String()} {
+		if strings.Contains(out, setValue) {
+			t.Errorf("%s shows the value", name)
+		}
+	}
+}
+
+func TestSecretSetExisting(t *testing.T) {
+	tests := []struct {
+		name     string
+		confirm  bool
+		wantErr  error
+		wantNow  string
+		wantPrev bool
+	}{
+		{"replace", true, nil, setValue, true},
+		{"human says no", false, ErrNotConfirmed, oldValue, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testEnv(t)
+			path := seedVault(t, map[string]string{"app/prod/TOKEN": oldValue})
+			term := &fakeTerminal{
+				hidden:   [][]byte{[]byte(testPass), []byte(setValue)},
+				confirms: []bool{tt.confirm},
+			}
+			a, _, _ := newTestApp(term)
+
+			err := runSecretSet(a, []string{"app/prod/TOKEN"})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+
+			ok, s := storedValue(t, reopenVault(t, path), "app/prod/TOKEN", tt.wantNow)
+			if !ok {
+				t.Errorf("the stored value is not %q", tt.wantNow)
+			}
+			if s.Previous.IsZero() == tt.wantPrev {
+				t.Errorf("previous kept = %v, want %v", !s.Previous.IsZero(), tt.wantPrev)
+			}
+			if !tt.confirm && len(term.hidden) != 1 {
+				t.Error("the value was read before the human confirmed the replacement")
+			}
+			if !wiped(term.given) {
+				t.Error("a buffer was not wiped")
+			}
+		})
+	}
+}
+
+func TestSecretSetSameValue(t *testing.T) {
+	testEnv(t)
+	path := seedVault(t, map[string]string{"app/prod/TOKEN": setValue})
+	term := &fakeTerminal{
+		hidden:   [][]byte{[]byte(testPass), []byte(setValue)},
+		confirms: []bool{true},
+	}
+	a, _, _ := newTestApp(term)
+
+	if err := runSecretSet(a, []string{"app/prod/TOKEN"}); !errors.Is(err, secret.ErrSameValue) {
+		t.Fatalf("err = %v, want ErrSameValue", err)
+	}
+	if _, s := storedValue(t, reopenVault(t, path), "app/prod/TOKEN", setValue); !s.Previous.IsZero() {
+		t.Error("rotating to the same value left a previous one")
+	}
+}
+
+func TestSecretSetBadValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  error
+	}{
+		{"empty", "", secret.ErrValueEmpty},
+		{"too short", "abc1234", secret.ErrValueTooShort},
+		{"not utf-8", "valid-prefix-\xff\xfe-suffix", secret.ErrValueInvalid},
+		{"nul byte", "valid-prefix-\x00-suffix", secret.ErrValueInvalid},
+		{"too long", strings.Repeat("a", secret.MaxValueLen+1), tty.ErrTooLong},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testEnv(t)
+			path := seedVault(t, nil)
+			term := &fakeTerminal{hidden: [][]byte{[]byte(testPass), []byte(tt.value)}}
+			a, stdout, stderr := newTestApp(term)
+
+			err := runSecretSet(a, []string{"app/prod/TOKEN"})
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			// The error can name a reference but never the value.
+			if tt.value != "" {
+				for name, out := range map[string]string{"error": message(err), "stdout": stdout.String(), "stderr": stderr.String()} {
+					if strings.Contains(out, tt.value) {
+						t.Errorf("%s shows the value", name)
+					}
+				}
+			}
+			v := reopenVault(t, path)
+			if _, err := v.Get(secret.Ref{Project: "app", Env: "prod", Name: "TOKEN"}); !errors.Is(err, vault.ErrNotFound) {
+				t.Errorf("Get after a refused value: %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+func TestSecretSetErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		pass      string
+		seed      bool
+		want      error
+		wantAsked int
+	}{
+		{"no argument", nil, testPass, true, ErrUsage, 0},
+		{"two arguments", []string{"app/prod/A", "app/prod/B"}, testPass, true, ErrUsage, 0},
+		{"value as argument", []string{"app/prod/TOKEN", "hunter2hunter2"}, testPass, true, ErrUsage, 0},
+		{"bad reference", []string{"nope"}, testPass, true, secret.ErrInvalidRef, 0},
+		{"wrong passphrase", []string{"app/prod/TOKEN"}, "not-the-passphrase", true, vault.ErrWrongPassphrase, 1},
+		{"no vault", []string{"app/prod/TOKEN"}, testPass, false, vault.ErrNoVault, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testEnv(t)
+			if tt.seed {
+				seedVault(t, nil)
+			}
+			term := &fakeTerminal{hidden: [][]byte{[]byte(tt.pass), []byte(setValue)}}
+			a, _, _ := newTestApp(term)
+
+			if err := runSecretSet(a, tt.args); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			if len(term.asked) != tt.wantAsked {
+				t.Errorf("asked %q, want %d question(s): the value is only read after unlocking", term.asked, tt.wantAsked)
+			}
+		})
+	}
+}
+
+func TestSecretSetTerminalError(t *testing.T) {
+	testEnv(t)
+	seedVault(t, nil)
+	// The passphrase is fine; the human hits ^C when asked for the value.
+	term := &fakeTerminal{hidden: [][]byte{[]byte(testPass)}}
+	a, _, _ := newTestApp(term)
+
+	if err := runSecretSet(a, []string{"app/prod/TOKEN"}); !errors.Is(err, tty.ErrCanceled) {
+		t.Fatalf("err = %v, want ErrCanceled", err)
+	}
+}

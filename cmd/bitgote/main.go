@@ -3,11 +3,11 @@
 package main
 
 import (
-	"fmt"
 	"os"
+
+	"github.com/matiasvagli/bitgote/internal/cli"
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "bitgote: not implemented yet")
-	os.Exit(1)
+	os.Exit(cli.Run(os.Args[1:]))
 }

@@ -25,7 +25,7 @@ network:
 	if p.network.def != DefaultAsk {
 		t.Errorf("default = %q, want ask", p.network.def)
 	}
-	want := []netRule{
+	want := []NetRule{
 		{Host: "github.com"},
 		{Host: "api.github.com", Methods: []string{"GET", "HEAD"}, Path: "/repos/*"},
 		{Host: "api.github.com", Methods: []string{"POST"}, Path: "/graphql"},
@@ -137,6 +137,6 @@ network:
 `)
 }
 
-func netRulesEqual(a, b netRule) bool {
+func netRulesEqual(a, b NetRule) bool {
 	return a.Host == b.Host && slices.Equal(a.Methods, b.Methods) && a.Path == b.Path
 }

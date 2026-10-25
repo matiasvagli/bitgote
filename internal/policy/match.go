@@ -20,7 +20,7 @@ func (r Rule) matches(host, method, path string, in Location) bool {
 	return r.Host == host && matchRequest(r.Methods, r.Path, method, path) && r.In == in
 }
 
-func (r netRule) matches(host, method, path string) bool {
+func (r NetRule) matches(host, method, path string) bool {
 	return r.Host == host && matchRequest(r.Methods, r.Path, method, path)
 }
 

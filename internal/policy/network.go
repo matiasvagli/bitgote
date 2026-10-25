@@ -32,20 +32,20 @@ type netRuleSpec struct {
 
 type network struct {
 	def   Default
-	rules []netRule
+	rules []NetRule
 }
 
-// netRule is one entry of network.allow, already normalized. Empty Methods
+// NetRule is one entry of network.allow, already normalized. Empty Methods
 // or Path mean any.
-type netRule struct {
+type NetRule struct {
 	Host    string
 	Methods []string
 	Path    string
 }
 
-// hostOnly rules allow everything on the host, so the proxy can tunnel
+// HostOnly says the rule allows everything on the host, so the proxy can tunnel
 // them without opening the TLS.
-func (r netRule) hostOnly() bool { return len(r.Methods) == 0 && r.Path == "" }
+func (r NetRule) HostOnly() bool { return len(r.Methods) == 0 && r.Path == "" }
 
 func (s networkSpec) build() (network, error) {
 	n := network{def: DefaultDeny}
@@ -70,7 +70,7 @@ func (s networkSpec) build() (network, error) {
 		for j, prev := range n.rules {
 			switch {
 			case r.Host != prev.Host:
-			case r.hostOnly() || prev.hostOnly():
+			case r.HostOnly() || prev.HostOnly():
 				return network{}, fmt.Errorf("allow[%d]: redundant with allow[%d], a rule with only host already allows every request to %s", i, j, r.Host)
 			case r.Path == prev.Path && sameMethods(r.Methods, prev.Methods):
 				return network{}, fmt.Errorf("allow[%d]: redundant, same rule as allow[%d]", i, j)
@@ -81,17 +81,17 @@ func (s networkSpec) build() (network, error) {
 	return n, nil
 }
 
-func (rs netRuleSpec) build() (netRule, error) {
-	var r netRule
+func (rs netRuleSpec) build() (NetRule, error) {
+	var r NetRule
 	var err error
 	if r.Host, err = normalizeHost(rs.Host); err != nil {
-		return netRule{}, fmt.Errorf("host: %w", err)
+		return NetRule{}, fmt.Errorf("host: %w", err)
 	}
 	if r.Methods, err = rs.Method.build(); err != nil {
-		return netRule{}, err
+		return NetRule{}, err
 	}
 	if r.Path, err = buildPattern(rs.Path); err != nil {
-		return netRule{}, err
+		return NetRule{}, err
 	}
 	return r, nil
 }

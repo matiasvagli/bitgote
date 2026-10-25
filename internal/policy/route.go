@@ -52,7 +52,7 @@ func (p *Policy) Route(hostport string) (string, Route, error) {
 		if r.Host != host {
 			continue
 		}
-		if r.hostOnly() {
+		if r.HostOnly() {
 			return host, RouteTunnel, nil
 		}
 		found = true

@@ -2,10 +2,24 @@ BIN    := bin/bitgote
 PREFIX ?= /usr/local
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.1.4
 
-.PHONY: test vet fmt-check vuln check build install
+.PHONY: test test-kdf vet fmt-check vuln check build install
 
+# bitgote_fastkdf baja el costo de scrypt para que los tests de cli no pasen
+# el timeout de go test (ver internal/vault/fastkdf.go). Nunca va en build ni install.
 test:
-	go test -race ./...
+	go test -race -tags bitgote_fastkdf ./...
+
+# Lo que test no puede ver: el factor real de las bóvedas y que un binario con el tag no arranca.
+# -count=1: el test compila cmd/bitgote aparte y go test no ve los archivos de ese build.
+# Se exige el PASS de cada uno: con GOFLAGS=-tags=bitgote_fastkdf el archivo no se compila y
+# go test saldría en verde con "no tests to run".
+test-kdf:
+	@out=$$(go test -race -count=1 -v -run '^(TestDefaultWorkFactor|TestFastKDFRefusesToRunOutsideTests)$$' ./internal/vault/ 2>&1); \
+	status=$$?; echo "$$out"; \
+	[ $$status -eq 0 ] || exit $$status; \
+	for t in TestDefaultWorkFactor TestFastKDFRefusesToRunOutsideTests; do \
+		echo "$$out" | grep -q -- "--- PASS: $$t " || { echo "test-kdf: $$t no corrió"; exit 1; }; \
+	done
 
 vet:
 	go vet ./...
@@ -16,7 +30,7 @@ fmt-check:
 vuln:
 	go run $(GOVULNCHECK) ./...
 
-check: fmt-check vet test vuln
+check: fmt-check vet test test-kdf vuln
 
 build:
 	go build -trimpath -o $(BIN) ./cmd/bitgote

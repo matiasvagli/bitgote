@@ -27,7 +27,7 @@ BitGoTe custodia secretos: un error acá filtra credenciales reales. Ante la dud
 
 - Dominio y todo lo crítico para la seguridad (`secret`, `policy`, `vault`, `redact`, `proxy`): **test primero**.
 - El test va al lado del código (`ref.go` / `ref_test.go`), table-driven y con el paquete estándar `testing`.
-- `make check` corre gofmt, `go vet`, `go test -race` y `govulncheck`. Tiene que pasar antes de dar algo por terminado.
+- `make check` corre gofmt, `go vet`, `go test -race -tags bitgote_fastkdf`, `make test-kdf` (sin el tag) y `govulncheck`. Tiene que pasar antes de dar algo por terminado.
 
 ### Errores
 

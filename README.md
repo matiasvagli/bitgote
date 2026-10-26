@@ -264,6 +264,23 @@ La honestidad es parte del producto. El detalle va a `docs/threat-model.md`; lo 
 - El borrado de memoria es un esfuerzo, no una garantía.
 - Las bases de datos reales no están protegidas todavía (pilar 3).
 
+## Diagnóstico sin cambiar la configuración
+
+```sh
+bitgote doctor                         # no abre la bóveda ni pide passphrase
+bitgote doctor --policy bitgote.yaml --seal  # consulta el sello por /dev/tty
+
+bitgote policy explain --host api.vercel.com --method PATCH \
+  --path /v10/projects/sistemazona-web/env \
+  --ref sistemazona/prod/API_URL --in body
+```
+
+`doctor` muestra `[OK]`, `[FALLO]` y `[NO COMPROBADO]` por condición y sigue después de un fallo. Revisa el YAML, el binario y sus ancestros, el usuario del agente, los controles existentes de aislamiento y los metadatos de la bóveda. Si hay archivos privados del proxy, valida sus permisos y el formato PEM del certificado y comprueba que su puerto local acepte TCP, sin enviar el token. **Eso no autentica el proceso ni verifica su política o salud, ni comprueba la vigencia del certificado o su aptitud como CA.** No crea archivos, repara permisos ni ejecuta sudo. Solo `--seal` desbloquea la bóveda para consultar la huella aprobada, sin mostrar valores ni guardar cambios. No comprueba nftables, ACL, sudoers, sockets Unix ni privilegios administrativos de grupos.
+
+`policy explain` evalúa un pedido hipotético contra el archivo indicado por `--policy` (por defecto `bitgote.yaml`). Reutiliza el motor de políticas y muestra las reglas de secreto que coinciden y la aprobación requerida. Sin `--ref` ni `--in`, evalúa un pedido sin referencias. Una conexión por túnel permite el host sin inspeccionar método o ruta; `ask` sigue necesitando aprobación humana. No abre la bóveda, resuelve DNS ni envía tráfico. No verifica el sello, la existencia del secreto ni las aprobaciones de la sesión activa. Las importaciones de `bitgote.invalid` no se simulan.
+
+Ambos comandos devuelven código 1 ante un fallo detectado o una denegación y 2 ante uso incorrecto. Código 0 significa que las comprobaciones realizadas pasaron (o que la política exige preguntar); lo marcado como no comprobado sigue pendiente. `--path` recibe la ruta sin query string. El resultado describe la política del archivo, no certifica que la operación real vaya a poder ejecutarse.
+
 ## Desarrollo
 
 ```

@@ -340,7 +340,7 @@ func TestRunUsage(t *testing.T) {
 func TestCommandsRegistered(t *testing.T) {
 	for _, name := range []string{
 		"init", "secret set", "secret gen", "secret ls", "secret rm",
-		"policy check", "policy approve", "proxy", "run", "setup",
+		"policy check", "policy approve", "policy explain", "doctor", "proxy", "run", "setup",
 	} {
 		if _, rest, ok := find(strings.Fields(name)); !ok || len(rest) != 0 {
 			t.Errorf("command %q is not registered", name)

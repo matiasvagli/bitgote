@@ -17,6 +17,7 @@ var messages = []struct {
 	err error
 	msg string
 }{
+	{ErrDoctorCheck, "no se pudo verificar esta condición; revisá el detalle"},
 	{vault.ErrNoVault, "no hay bóveda; creala con bitgote init"},
 	{vault.ErrExists, "ya hay una bóveda; bitgote init no la pisa"},
 	{vault.ErrWrongPassphrase, "passphrase incorrecta"},

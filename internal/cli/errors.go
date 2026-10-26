@@ -9,6 +9,7 @@ var (
 	ErrPolicyFile   = errors.New("policy file is not a regular file")
 	ErrNoRuntimeDir = errors.New("no private runtime directory")
 	ErrRelativeHome = errors.New("home directory is not an absolute path")
+	ErrDoctorCheck  = errors.New("diagnostic check failed")
 
 	ErrNoProxy        = errors.New("no proxy is running")
 	ErrProxyRunning   = errors.New("a proxy is already running")

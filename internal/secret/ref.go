@@ -48,10 +48,8 @@ func (r Ref) Validate() error {
 	switch {
 	case !segmentRe.MatchString(r.Env):
 		return fmt.Errorf("%w: env must match [a-z0-9][a-z0-9_-]*, up to 63 chars", ErrInvalidRef)
-	case !nameRe.MatchString(r.Name):
-		return fmt.Errorf("%w: name must look like an env var, up to 128 chars", ErrInvalidRef)
 	}
-	return nil
+	return ValidateName(r.Name)
 }
 
 func (r Ref) String() string {
@@ -63,6 +61,15 @@ func (r Ref) String() string {
 func ValidateProject(p string) error {
 	if !segmentRe.MatchString(p) {
 		return fmt.Errorf("%w: project must match [a-z0-9][a-z0-9_-]*, up to 63 chars", ErrInvalidRef)
+	}
+	return nil
+}
+
+// ValidateName checks a NAME alone, with the same rule as Ref.Name. Like
+// Validate, it does not echo the input.
+func ValidateName(n string) error {
+	if !nameRe.MatchString(n) {
+		return fmt.Errorf("%w: name must look like an env var, up to 128 chars", ErrInvalidRef)
 	}
 	return nil
 }

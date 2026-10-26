@@ -79,3 +79,20 @@ func TestValidateProject(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateName(t *testing.T) {
+	for _, n := range []string{"DATABASE_URL", "_X", "a1", strings.Repeat("A", 128)} {
+		if err := ValidateName(n); err != nil {
+			t.Errorf("ValidateName(%q) unexpected error: %v", n, err)
+		}
+	}
+	for _, n := range []string{"", "1A", "db-url", "A.B", "A B", "Ñ", strings.Repeat("A", 129)} {
+		err := ValidateName(n)
+		if !errors.Is(err, ErrInvalidRef) {
+			t.Errorf("ValidateName(%q) error = %v, want ErrInvalidRef", n, err)
+		}
+		if n != "" && err != nil && strings.Contains(err.Error(), n) {
+			t.Errorf("error echoes the input: %v", err)
+		}
+	}
+}

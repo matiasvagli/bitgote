@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/proxy"
 	"github.com/matiasvagli/bitgote/internal/secret"
 	"github.com/matiasvagli/bitgote/internal/tty"
@@ -36,6 +37,9 @@ func TestApproverAnswers(t *testing.T) {
 				},
 				func(a ttyApprover) (proxy.Answer, error) {
 					return a.ApproveHost(context.Background(), "api.example.com")
+				},
+				func(a ttyApprover) (proxy.Answer, error) {
+					return a.ApproveImport(context.Background(), proxy.ImportPrompt{Import: policy.Import{Name: "rw"}})
 				},
 			} {
 				term := &fakeTerminal{choices: []tty.Choice{tt.choice}, err: tt.err}
@@ -90,6 +94,46 @@ func TestApproverQuestions(t *testing.T) {
 				return err
 			},
 			contains: []string{"evil.example:8443", "[t]oda la sesión"},
+		},
+		{
+			name: "railway import",
+			ask: func(a ttyApprover) error {
+				_, err := a.ApproveImport(context.Background(), proxy.ImportPrompt{Host: "backboard.railway.com", Import: policy.Import{
+					Name: "api", Provider: policy.ProviderRailway, Token: ref, Project: "p1", Environment: "e1", Service: "s1", Into: "prod-api"}})
+				return err
+			},
+			contains: []string{"api", "railway", "proyecto p1", "entorno e1", "servicio s1", "zona/prod-api/", "zona/prod/TOKEN", "backboard.railway.com", "[s]í", "[n]o"},
+			absent:   []string{"[t]oda", "target", "equipo"},
+		},
+		{
+			name: "railway import without service",
+			ask: func(a ttyApprover) error {
+				_, err := a.ApproveImport(context.Background(), proxy.ImportPrompt{Host: "backboard.railway.com", Import: policy.Import{
+					Name: "api", Provider: policy.ProviderRailway, Token: ref, Project: "p1", Environment: "e1", Into: "prod-api"}})
+				return err
+			},
+			contains: []string{"entorno e1"},
+			absent:   []string{"servicio"},
+		},
+		{
+			name: "vercel import",
+			ask: func(a ttyApprover) error {
+				_, err := a.ApproveImport(context.Background(), proxy.ImportPrompt{Host: "api.vercel.com", Import: policy.Import{
+					Name: "web", Provider: policy.ProviderVercel, Token: ref, Project: "site", Team: "t1", Target: "production", Into: "prod-web"}})
+				return err
+			},
+			contains: []string{"web", "vercel", "proyecto site", "equipo t1", "target production", "zona/prod-web/", "api.vercel.com"},
+			absent:   []string{"[t]oda", "entorno"},
+		},
+		{
+			name: "vercel import without team",
+			ask: func(a ttyApprover) error {
+				_, err := a.ApproveImport(context.Background(), proxy.ImportPrompt{Host: "api.vercel.com", Import: policy.Import{
+					Name: "web", Provider: policy.ProviderVercel, Token: ref, Project: "site", Target: "preview", Into: "prod-web"}})
+				return err
+			},
+			contains: []string{"target preview"},
+			absent:   []string{"equipo"},
 		},
 	}
 	for _, tt := range tests {

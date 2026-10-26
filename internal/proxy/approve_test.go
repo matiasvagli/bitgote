@@ -12,7 +12,7 @@ import (
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
 
-// fakeApprover answers both kinds of question with answers in order, then
+// fakeApprover answers every kind of question with answers in order, then
 // with AnswerNo. With hold set, a host question waits for its ctx instead.
 type fakeApprover struct {
 	mu      sync.Mutex
@@ -20,6 +20,7 @@ type fakeApprover struct {
 	err     error
 	prompts []SecretPrompt
 	hosts   []string
+	imports []ImportPrompt
 	hold    chan struct{} // closed when a held question is asked
 }
 
@@ -43,6 +44,19 @@ func (f *fakeApprover) ApproveHost(ctx context.Context, host string) (Answer, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.next()
+}
+
+func (f *fakeApprover) ApproveImport(_ context.Context, p ImportPrompt) (Answer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imports = append(f.imports, p)
+	return f.next()
+}
+
+func (f *fakeApprover) gotImports() []ImportPrompt {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.imports)
 }
 
 // next is called with f.mu held. An error comes with a yes, which must not

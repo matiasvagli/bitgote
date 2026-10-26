@@ -11,10 +11,11 @@ type Origin string
 const (
 	OriginSet       Origin = "set"       // typed by the human through /dev/tty
 	OriginGenerated Origin = "generated" // created by Generate
+	OriginImported  Origin = "imported"  // read from a provider by the proxy
 )
 
 func (o Origin) valid() bool {
-	return o == OriginSet || o == OriginGenerated
+	return o == OriginSet || o == OriginGenerated || o == OriginImported
 }
 
 // Secret is a vault entry: the current value plus the previous one, so a

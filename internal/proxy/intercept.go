@@ -35,10 +35,16 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 		return
 	}
 	s.events.Record(Event{Kind: EventIntercept, Host: host})
-	u := s.newUpstream(host, up)
+	u := s.newUpstream(host, up, true)
 	defer u.close()
+	serveTLS(tc, &interceptor{s: s, host: host, up: u})
+}
+
+// serveTLS serves the requests of one client connection, HTTP/1 only, and
+// returns when it closes.
+func serveTLS(tc net.Conn, h http.Handler) {
 	srv := &http.Server{
-		Handler:           &interceptor{s: s, host: host, up: u},
+		Handler:           h,
 		ReadHeaderTimeout: headerTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          log.New(io.Discard, "", 0),

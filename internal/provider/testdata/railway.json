@@ -1,0 +1,1 @@
+{"data":{"variables":{"DATABASE_URL":"postgresql://zona:fake-db-pass-1@postgres.railway.internal:5432/railway","SECRET_KEY":"fake-django-secret-key-0123456789","DEBUG":"False","RAILWAY_ENVIRONMENT_NAME":"production","EMPTY_ONE":""}}}

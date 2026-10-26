@@ -45,6 +45,7 @@ type Policy struct {
 	project     string
 	secrets     map[secret.Ref]entry
 	network     network
+	imports     map[string]Import
 	fingerprint string
 }
 

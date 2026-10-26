@@ -2,9 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/matiasvagli/bitgote/internal/policy"
+	"github.com/matiasvagli/bitgote/internal/provider"
 	"github.com/matiasvagli/bitgote/internal/tty"
 )
 
@@ -39,8 +42,41 @@ func summary(p *policy.Policy) string {
 		fmt.Fprintf(&b, "  - host=%s método=%s ruta=%s\n",
 			tty.Clean(r.Host), methodsText(r.Methods), pathText(r.Path))
 	}
+	for _, i := range p.Imports() {
+		importSummary(&b, i)
+	}
 	b.WriteString("\n")
 	return b.String()
+}
+
+// importSummary shows one import: where from, with which token and where
+// the variables are stored.
+func importSummary(b *strings.Builder, i policy.Import) {
+	fmt.Fprintf(b, "\nImport: %s\n", tty.Clean(i.Name))
+	fmt.Fprintf(b, "  proveedor=%s proyecto=%s", tty.Clean(i.Provider), tty.Clean(i.Project))
+	for _, f := range []struct{ name, v string }{
+		{"entorno", i.Environment}, {"servicio", i.Service}, {"equipo", i.Team}, {"target", i.Target},
+	} {
+		if f.v != "" {
+			fmt.Fprintf(b, " %s=%s", f.name, tty.Clean(f.v))
+		}
+	}
+	fmt.Fprintf(b, "\n  token=%s, enviado a %s\n", tty.Clean(i.Token.String()), providerHost(i.Provider))
+	fmt.Fprintf(b, "  guarda en %s/%s/\n", tty.Clean(i.Token.Project), tty.Clean(i.Into))
+	for _, from := range slices.Sorted(maps.Keys(i.Rename)) {
+		fmt.Fprintf(b, "  renombra %s -> %s\n", tty.Clean(from), tty.Clean(i.Rename[from]))
+	}
+}
+
+// providerHost is where the import sends its token.
+func providerHost(p string) string {
+	switch p {
+	case policy.ProviderRailway:
+		return provider.Railway{}.Host()
+	case policy.ProviderVercel:
+		return provider.Vercel{}.Host()
+	}
+	return "?"
 }
 
 func methodsText(methods []string) string {

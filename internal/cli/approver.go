@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/proxy"
 	"github.com/matiasvagli/bitgote/internal/tty"
 )
@@ -26,6 +27,28 @@ func (a ttyApprover) ApproveSecret(ctx context.Context, p proxy.SecretPrompt) (p
 
 func (a ttyApprover) ApproveHost(ctx context.Context, host string) (proxy.Answer, error) {
 	q := fmt.Sprintf("¿Conectar a %s? [s]í una vez / [t]oda la sesión / [n]o: ", host)
+	return answer(a.t.Approve(ctx, q))
+}
+
+// ApproveImport shows where the variables come from and where they go. All
+// of it comes from the sealed policy, not from the agent.
+func (a ttyApprover) ApproveImport(ctx context.Context, p proxy.ImportPrompt) (proxy.Answer, error) {
+	i := p.Import
+	from := "proyecto " + i.Project
+	switch i.Provider {
+	case policy.ProviderRailway:
+		from += ", entorno " + i.Environment
+		if i.Service != "" {
+			from += ", servicio " + i.Service
+		}
+	case policy.ProviderVercel:
+		if i.Team != "" {
+			from += ", equipo " + i.Team
+		}
+		from += ", target " + i.Target
+	}
+	q := fmt.Sprintf("¿Importar %s desde %s (%s) a %s/%s/, con el token %s enviado a %s? [s]í / [n]o: ",
+		i.Name, i.Provider, from, i.Token.Project, i.Into, i.Token, p.Host)
 	return answer(a.t.Approve(ctx, q))
 }
 

@@ -50,6 +50,16 @@ type approver interface {
 	// ApproveHost asks about a connection to host, normalized by the
 	// policy: "name" for port 443, "name:port" otherwise.
 	ApproveHost(ctx context.Context, host string) (Answer, error)
+	// ApproveImport asks before the proxy reads the provider's variables.
+	// Only AnswerOnce counts as yes.
+	ApproveImport(ctx context.Context, p ImportPrompt) (Answer, error)
+}
+
+// ImportPrompt is what the human is asked before an import: the policy's
+// entry and the provider's host, where its token goes.
+type ImportPrompt struct {
+	Import policy.Import
+	Host   string
 }
 
 type grant struct {
@@ -153,4 +163,16 @@ func (a *approvals) approveHost(ctx context.Context, host string) error {
 		return nil
 	}
 	return notApproved(ErrHostNotApproved, host, err)
+}
+
+// approveImport returns nil if the human allows this import. It is asked
+// every time: a session answer counts as once.
+func (a *approvals) approveImport(ctx context.Context, p ImportPrompt) error {
+	ans, err := a.ask.ApproveImport(ctx, p)
+	ans = decide(ans, err, true)
+	a.record(Event{Host: p.Host, Path: importPath + p.Import.Name, Ref: p.Import.Token.String()}, ans, err)
+	if ans == AnswerOnce {
+		return nil
+	}
+	return notApproved(ErrImportDenied, p.Import.Name, err)
 }

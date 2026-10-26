@@ -1,0 +1,12 @@
+{"envs":[
+ {"id":"env1","key":"NEXT_PUBLIC_API_URL","value":"https://api.fake-zona.example/v1","type":"plain","target":["production","preview"],"decrypted":false,"securityIssues":[]},
+ {"id":"env2","key":"AUTH_SECRET","value":"fake-auth-secret-value-42","type":"encrypted","target":"production","decrypted":true,"securityIssues":[]},
+ {"id":"env3","key":"MP_ACCESS_TOKEN","value":"","type":"sensitive","target":["production"],"securityIssues":[]},
+ {"id":"env4","key":"AUTH_SECRET","value":"fake-preview-secret-value","type":"encrypted","target":["preview"],"decrypted":true,"securityIssues":[]},
+ {"id":"env5","key":"AUTH_SECRET","value":"fake-branch-secret-value","type":"encrypted","target":["production"],"gitBranch":"hotfix","decrypted":true,"securityIssues":[]},
+ {"id":"env6","key":"VERCEL_URL","value":"","type":"system","target":["production"],"securityIssues":[]},
+ {"id":"env7","key":"LEGACY_TOKEN","value":"sec_123","type":"secret","target":["production"],"securityIssues":[]},
+ {"id":"env8","key":"OLD_ENCRYPTED","value":"ciphertext-not-decrypted","type":"encrypted","target":["production"],"decrypted":false,"securityIssues":[]},
+ {"id":"env9","key":"FLAG","value":"on","type":"plain","target":["production"],"securityIssues":[]},
+ {"id":"env10","key":"CUSTOM_ONLY","value":"fake-custom-env-value","type":"encrypted","customEnvironmentIds":["env_abc"],"decrypted":true,"securityIssues":[]}
+],"pagination":{"count":10,"next":null,"prev":null}}

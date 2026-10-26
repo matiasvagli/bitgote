@@ -167,7 +167,8 @@ bitgote/
 │   ├── vault/      age + passphrase, archivo atómico, sellos
 │   ├── tty/        passphrase y confirmaciones por /dev/tty
 │   ├── redact/     tapa valores y variantes (base64, URL, JSON)
-│   ├── proxy/      CONNECT, control de salida, CA efímera, intercepción selectiva, sustitución escapada
+│   ├── proxy/      CONNECT, control de salida, CA efímera, intercepción selectiva, sustitución escapada, importación
+│   ├── provider/   fase 6: adaptadores de importación (Railway, Vercel), código fijo
 │   ├── audit/      JSONL en ~/.local/state/bitgote/audit.jsonl, nunca valores
 │   ├── isolate/    fase 5b: plan que imprime `setup`, verificación previa de `run` y lanzamiento con sudo
 │   └── cli/        un archivo por subcomando
@@ -191,7 +192,7 @@ Dependencias, solo tres: `filippo.io/age`, `golang.org/x/term` y `go.yaml.in/yam
 | 4 | `policy` con la sección `network` y `proxy` con control de salida (allowlist, `default` deny o ask, bloqueo de IPs privadas), CA efímera, aprobación y eventos de auditoría. Se conecta exactamente al host normalizado que autorizó la política, nunca al que escribió el agente. Antes: Go con los parches de `net/http` y `crypto/tls` al día. Pasos, cada uno con test primero y `make check`: 4a `policy` (`network`, `Route`, IPv4 canónica), 4b dial y bloqueo de IPs, 4c `CONNECT` + túnel + SNI, 4d CA + intercepción + pedidos + respuesta, 4e `tty` con tres opciones y cancelación + aprobaciones, 4f punta a punta | Test de punta a punta con `httptest.NewTLSServer`, y tests de salida: host fuera de la política, IP privada y `default: ask` |
 | 5 | `cli` completo y `audit` (JSONL que implementa la interface de eventos del proxy) | Flujo real con curl contra un servidor de prueba |
 | 5b | Aislamiento por usuario: `bitgote setup` y `run` con el usuario `bitgote-agent`, cuya única salida de red es el proxy (ver abajo). Hecho; prueba de red a mano pasada el 2026-10-26 | Como `bitgote-agent`: `curl` directo, `env -u HTTPS_PROXY -u https_proxy curl` y `curl --noproxy '*'` fallan, `curl` por el proxy pasa, y no puede leer `vault.age`, `~/.ssh` ni la pestaña del proxy |
-| 6 | Pruebas de seguridad (sección 7) y prueba real | Proyectos descartables de Railway y Vercel (se puede antes de la 5b); Sistema Zona, solo con la 5b |
+| 6 | Pruebas de seguridad (sección 7), importación de variables desde Railway y Vercel ([`import.md`](import.md)) y prueba real | Rotación de las variables de Sistema Zona en Railway y Vercel con el agente en la 5b: el agente ve solo nombres y referencias |
 | 7 | `threat-model.md`, README, licencia, demo grabada y landing | Repo y landing publicados el mismo día |
 
 ### Lo que la fase 4 tiene que resolver con lo de la fase 3
@@ -263,6 +264,7 @@ Las pruebas verifican el resultado real, no que haya salido una alerta.
 - Se cambia `bitgote.yaml` → el proxy no arranca hasta `policy approve`.
 - El valor no aparece en argv, logs, auditoría, errores ni en `secret ls`.
 - `go test` con `fmt`, `slog` y `json` sobre `secret.Value` → nunca imprime el valor.
+- Importación: la respuesta al agente, la auditoría y los errores no contienen ningún valor importado; una importación que no está en la política o que el humano rechaza no manda ningún pedido; una respuesta con forma inesperada falla sin devolver el cuerpo; lo importado se tapa en las respuestas siguientes.
 - Un `curl` a un host que no está en la política → 403 y auditoría, y el servidor de prueba no recibe nada. Con `default: ask`, pregunta por la TTY y respeta el `[n]`.
 - Un host permitido que resuelve a `127.0.0.1`, `10.x`, `169.254.169.254` o `::1` → rechazo. Una IP local listada explícitamente en la política → pasa.
 - Un host con solo `host:` pasa por túnel y el proxy no abre el TLS; con `path` o con un secreto, lo intercepta.
@@ -275,7 +277,7 @@ Las pruebas verifican el resultado real, no que haya salido una alerta.
 
 | Lo hago yo (crítico para la seguridad) | Subagente Sonnet (con revisión mía) |
 |---|---|
-| `secret`, `policy`, `vault`, `tty`, `redact`, `proxy` | `cli`, `audit`, tests repetitivos, documentación |
+| `secret`, `policy`, `vault`, `tty`, `redact`, `proxy`, `provider` | `cli`, `audit`, tests repetitivos, documentación |
 
 - El control de salida es `policy` y `proxy`: lo escribo yo.
 - Después de la fase 1 se ofrece `/setup-subagents` para tener `implementer` y `reviewer` del proyecto.
@@ -290,6 +292,8 @@ Los pilares 3 y 4 son el siguiente release, sin fecha.
 - **Websockets** (logs en vivo de Railway) y respuestas en streaming.
 - Keyring del sistema o llave física para desbloquear.
 - Comando para volver a la versión anterior de un secreto (el dato ya se guarda en `previous`).
+- Adaptadores de importación para AWS, GCP y otros proveedores. Mientras tanto, se rechazan.
+- Skill para el agente: propone `bitgote.yaml`, pide la importación, clasifica variables y guía la rotación. Solo con nombres y referencias, sin permisos propios. Junto con la fase 7.
 
 ## 10. Limitaciones que se documentan en `threat-model.md`
 
@@ -308,6 +312,7 @@ Los pilares 3 y 4 son el siguiente release, sin fecha.
 - **Token del proxy.** Lo puede leer cualquier proceso del mismo usuario (está en el entorno del agente). Protege de otros usuarios de la máquina, no del propio agente.
 - **El agente habla con su modelo.** `api.anthropic.com` o `api.openai.com` tienen que estar permitidos, y ese tráfico también es un canal que no se inspecciona.
 - **Certificate pinning.** Un binario que fija certificados no funciona con un host interceptado. Por eso los hosts sin `method`, `path` ni secretos van por túnel.
+- **Importación (fase 6).** Lo que el token del proveedor puede leer y no se importó, no se tapa: se importa todo lo que el token ve y su regla en `secrets` se limita a escritura (en Railway no alcanza, todo es `POST /graphql/v2`: token por proyecto y entorno). Un agente que puede deployar código que imprima el entorno lo saca por los logs. Detalle en [`import.md`](import.md).
 - **Inyección de prompt.** BitGoTe no la detecta. Limita lo que puede lograr: salida de red, uso de secretos y, más adelante, acciones destructivas.
 - El secreto queda atado a un servidor y una ruta, no a un campo puntual. Si una ruta permitida guarda el valor y deja volver a leerlo transformado de una forma rara, la redacción no lo tapa. Se acota con rutas precisas y aprobación.
 - Lo que el token permite leer, el agente lo lee. Hay que usar tokens de alcance mínimo (Railway los da por proyecto y entorno).

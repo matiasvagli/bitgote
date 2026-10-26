@@ -73,7 +73,7 @@ func TestParseRejects(t *testing.T) {
 		{name: "missing version", src: "project: p\nsecrets:\n  p/prod/T:\n    allow:\n      - {host: a.com, in: body}\n", wantMsg: "version"},
 		{name: "future version", src: "version: 2\nproject: p\nsecrets:\n  p/prod/T:\n    allow:\n      - {host: a.com, in: body}\n", wantMsg: "version"},
 		{name: "missing project", src: "version: 1\nsecrets:\n  p/prod/T:\n    allow:\n      - {host: a.com, in: body}\n", wantMsg: "project"},
-		{name: "no secrets", src: "version: 1\nproject: p\n", wantMsg: "no secrets or network"},
+		{name: "no secrets", src: "version: 1\nproject: p\n", wantMsg: "no secrets, network or import"},
 		{name: "empty secrets", src: "version: 1\nproject: p\nsecrets: {}\nnetwork:\n  default: ask\n", wantMsg: "secrets"},
 		{name: "unknown top field", src: "version: 1\nproject: p\nsecretz: {}\n", wantMsg: "secretz"},
 		{name: "unknown rule field", src: wrap("host: a.com\nmetod: GET\nin: body"), wantMsg: "metod"},

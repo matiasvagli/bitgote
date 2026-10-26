@@ -61,3 +61,21 @@ network:
     # Un servicio local va con la IP y el puerto. Un nombre que resuelve a
     # una IP privada se rechaza siempre.
     - host: 127.0.0.1:8080
+
+# Variables que el proxy trae de un proveedor y guarda en la bóveda. El
+# agente pide POST https://bitgote.invalid/import/<nombre> y vos lo aprobás
+# en la terminal cada vez. El agente ve las referencias, nunca los valores.
+import:
+  vercel-web:
+    # railway o vercel. El token va solo al host fijo del proveedor.
+    provider: vercel
+    token: sistemazona/prod/VERCEL_TOKEN
+    project: sistemazona-web
+    # team: opcional, el id del equipo de Vercel.
+    target: production
+    # into: el entorno de la bóveda donde quedan, acá sistemazona/prod-web/...
+    into: prod-web
+    # rename: para nombres del proveedor que no son válidos en la bóveda.
+    # Es un ejemplo: si db-url no está en el proveedor, la importación falla.
+    rename:
+      db-url: DB_URL

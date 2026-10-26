@@ -131,6 +131,19 @@ func (f fakeVault) Get(r secret.Ref) (secret.Secret, error) {
 	return secret.New(r, v, secret.OriginSet, time.Now())
 }
 
+// AddNew keeps the refs it already has, like the vault.
+func (f fakeVault) AddNew(ss []secret.Secret) ([]secret.Ref, error) {
+	var kept []secret.Ref
+	for _, s := range ss {
+		if _, ok := f[s.Ref]; ok {
+			kept = append(kept, s.Ref)
+			continue
+		}
+		f[s.Ref] = string(s.Value.Reveal())
+	}
+	return kept, nil
+}
+
 func testVault() fakeVault {
 	return fakeVault{
 		tokenRef:  tokenValue,
@@ -159,7 +172,8 @@ type seen struct {
 
 // harness runs the proxy in front of an upstream TLS server. Every dial
 // reaches the upstream, whatever address the proxy asked for. The upstream
-// shows its own CA's certificate to names under secret.com.
+// shows its own CA's certificate to names under secret.com and to the
+// providers' hosts.
 type harness struct {
 	srv      *Server
 	proxy    *httptest.Server
@@ -169,6 +183,7 @@ type harness struct {
 	net      *fakeNet
 	events   *fakeEvents
 	approver *fakeApprover
+	vault    fakeVault
 
 	mu      sync.Mutex
 	seen    []seen
@@ -177,14 +192,14 @@ type harness struct {
 
 func newHarness(t *testing.T, src string) *harness {
 	t.Helper()
-	h := &harness{events: &fakeEvents{}, approver: &fakeApprover{}}
+	h := &harness{events: &fakeEvents{}, approver: &fakeApprover{}, vault: testVault()}
 	upCA, err := newCA(time.Now())
 	if err != nil {
 		t.Fatalf("newCA: %v", err)
 	}
 	h.upstream = httptest.NewUnstartedServer(http.HandlerFunc(h.serveUpstream))
 	h.upstream.TLS = &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if !strings.HasSuffix(hello.ServerName, "secret.com") {
+		if !strings.HasSuffix(hello.ServerName, "secret.com") && !isProviderHost(hello.ServerName) {
 			return nil, nil
 		}
 		return upCA.leaf(hello.ServerName)
@@ -201,7 +216,7 @@ func newHarness(t *testing.T, src string) *harness {
 	roots.AddCert(upCA.cert)
 	h.srv, err = New(Config{
 		Policy: p, Token: testToken, Events: h.events,
-		Secrets: testVault(), Redactor: testRedactor(t), Approver: h.approver,
+		Secrets: h.vault, Redactor: testRedactor(t), Approver: h.approver,
 		UpstreamRoots: roots,
 	})
 	if err != nil {
@@ -213,6 +228,8 @@ func newHarness(t *testing.T, src string) *harness {
 		"api.secret.com":     addrs("93.184.215.15"),
 		"ask.secret.com":     addrs("93.184.215.16"),
 		"rebind.example.net": addrs("127.0.0.1"),
+		railwayHost:          addrs("93.184.215.20"),
+		vercelHost:           addrs("93.184.215.21"),
 	}}
 	h.net = &fakeNet{to: up}
 	h.srv.dial = &dialer{resolver: h.res, dial: h.net.dial}

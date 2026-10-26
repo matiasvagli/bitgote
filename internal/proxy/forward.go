@@ -16,14 +16,14 @@ import (
 
 // upstream sends the requests of one intercepted connection to its host.
 // The first request uses the connection the CONNECT opened; later ones dial
-// again, through the same address checks.
+// again, through the same address checks. listed is passed to the dialer.
 type upstream struct {
 	t     *http.Transport
 	mu    sync.Mutex
 	first net.Conn
 }
 
-func (s *Server) newUpstream(host string, first net.Conn) *upstream {
+func (s *Server) newUpstream(host string, first net.Conn, listed bool) *upstream {
 	u := &upstream{first: first}
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)
@@ -32,7 +32,7 @@ func (s *Server) newUpstream(host string, first net.Conn) *upstream {
 			if c := u.take(); c != nil {
 				return c, nil
 			}
-			return s.dial.DialContext(ctx, host, true)
+			return s.dial.DialContext(ctx, host, listed)
 		},
 		TLSClientConfig:     &tls.Config{RootCAs: s.upstreamRoots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: dialTimeout,

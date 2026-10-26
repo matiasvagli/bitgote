@@ -4,7 +4,7 @@
 
 BitGoTe controla los secretos, el tráfico saliente y (en el siguiente release) las acciones destructivas de agentes como Claude Code, Cursor, Codex o scripts con MCP, con aprobación humana en tu terminal. Es la capa de control entre el agente y el mundo real: red, secretos, bases de datos y archivos.
 
-> **Estado: en desarrollo.** Están hechos y testeados el dominio, la bóveda, el proxy y la CLI (`init`, `secret`, `policy`, `proxy`, `run`, `setup`), y el flujo completo se probó con `curl` contra un servidor TLS local. El aislamiento por usuario (fase 5b) se probó a mano con la red real. Faltan las pruebas de seguridad de punta a punta y la prueba con Railway y Vercel. Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
+> **Estado: en desarrollo.** Están hechos y testeados el dominio, la bóveda, el proxy y la CLI (`init`, `secret`, `policy`, `proxy`, `run`, `setup`), y el flujo completo se probó con `curl` contra un servidor TLS local. El aislamiento por usuario (fase 5b) se probó a mano con la red real. Faltan las pruebas de seguridad de punta a punta, la importación de variables (diseñada, ver abajo) y la prueba real rotando las variables de Sistema Zona en Railway y Vercel. Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
 
 ## El problema
 
@@ -134,6 +134,66 @@ make uninstall                                                 # el binario
 
 Saca el sudoers, vence la cuenta del agente (cron y at no lo lanzan más) y mata sus procesos, le pasa a tu usuario los archivos que el agente creó en las carpetas de trabajo y les saca las ACL, y borra `/var/lib/bitgote`, el usuario `bitgote-agent` con su home y, al final, la regla de nftables con su unidad. Si un `setfacl` falla, en esa carpeta hay archivos que no son tuyos (de docker o de `sudo make`): la salida dice cómo listarlos. Sin `--workspace`, las ACL quedan y los archivos del agente quedan a nombre de un UID que hereda el próximo usuario que se cree. **No toca tu bóveda, tu registro de auditoría ni el modo de tu carpeta personal**: los comandos para eso salen comentados, para que decidas vos.
 
+## Importar variables: por qué así
+
+> Fase 6, implementada. El detalle técnico está en [`docs/import.md`](docs/import.md).
+
+Para rotar las variables de Railway y Vercel, el agente tiene que saber cuáles hay. Estas son las opciones que se descartaron y la que quedó.
+
+**1. Que el humano le pase los nombres a mano.** Funciona, pero es lento y se olvidan variables. Lo lógico es que el inventario salga de la fuente.
+
+**2. Que el agente pida las variables al proveedor.** Railway y Vercel devuelven nombre **y valor**. Si hay que rotar 5 de 15, el agente igual leería las 15, y las 10 que no se tocan quedarían en el contexto del modelo. Rompe la idea central de BitGoTe.
+
+**3. Que el agente pida solo las claves (si la API lo permite).** Sigue teniendo el token y sigue armando el pedido. En GraphQL (Railway), con alias o anidando, el agente le da a la respuesta la forma que quiere y puede hacer que los valores vuelvan donde la redacción no los espera. Además los valores que no pasaron por la bóveda no se tapan.
+
+**4. Lo que quedó: BitGoTe recibe los valores, el agente recibe los nombres.**
+
+- El agente pide "importá `railway-api`", un nombre que está en la política sellada. No elige host, ruta ni query.
+- El humano lo aprueba por la TTY, viendo los datos de la política, no lo que dice el agente.
+- El proxy arma el pedido con un formato fijo en el código, guarda los valores en la bóveda y al agente le devuelve solo las referencias, como `{"ref":"sistemazona/prod-api/DATABASE_URL","status":"new"}`, que después usa como `{{bitgote:sistemazona/prod-api/DATABASE_URL}}`.
+- Ventaja extra: todo lo importado entra en la redacción. Si después una respuesta trae uno de esos valores, aunque venga en base64 o escapado, el agente ve `[BITGOTE:REDACTED]`.
+- No pisa nada que ya esté en la bóveda, y lo importado no habilita ningún uso: cada referencia sigue necesitando su regla en `secrets`.
+
+**5. Cada proveedor responde distinto: ¿cómo sabe BitGoTe qué es nombre y qué es valor?** Con un adaptador por proveedor, escrito en Go dentro del binario. Railway devuelve `{"data":{"variables":{"NOMBRE":"valor"}}}`; Vercel, `{"envs":[{"key","value","target",…}]}`, con variables `sensitive` que no se pueden leer. Si la respuesta no tiene la forma esperada, la importación falla y el cuerpo no llega al agente. v0.1 trae Railway y Vercel; AWS y GCP quedan para después.
+
+**6. ¿Un LLM local dentro de la bóveda que entienda cualquier formato? No.**
+
+- Leería las respuestas del proveedor, y una variable o una descripción con texto armado le puede inyectar instrucciones.
+- No es determinista: no hay test que pruebe que siempre separa bien nombre y valor.
+- Suma una dependencia enorme justo en la parte que tiene que ser más chica y auditable.
+
+El BitGoTe Assistant de "Más adelante" ayuda a armar la política, pero no ve valores ni decide.
+
+**7. ¿Que el agente le pase a BitGoTe cómo leer un proveedor que falta? Tampoco.** No hay forma de saber si el agente está comprometido, por una inyección en un README o en una respuesta. Un adaptador recibe los valores en claro: si lo escribe el agente en plena sesión, puede mandarlos a otro host o devolverlos como si fueran nombres. Por la misma razón se descartó describir el mapeo en el YAML (`nombre en $.envs[*].key`): un mapeo mal escrito, por error o a propósito, que apunte el "nombre" al campo del valor, se aprueba sin darse cuenta.
+
+La regla: **los adaptadores son código revisado del binario; nunca se cargan, configuran ni generan en tiempo de uso.**
+
+- Si falta un proveedor, BitGoTe rechaza.
+- Agregarlo es un cambio a BitGoTe, con tests y revisión como cualquier cambio de seguridad. Lo puede escribir una IA, pero entra por revisión, no en caliente.
+- El binario va en `/usr/local/bin` (`make install`), así que el agente no lo puede cambiar.
+
+**8. Una skill para el agente, más adelante.** BitGoTe va a traer una skill que le enseñe al agente a proponer el `bitgote.yaml` (incluida la sección `import`), pedir la importación, clasificar las variables y guiar la rotación. La skill trabaja con nombres y referencias. No agrega permisos: lo que puede hacer el agente lo sigue diciendo la política que aprobaste.
+
+**9. Detalles que se decidieron al implementarlo, y por qué.**
+
+- **El agente pide a `https://bitgote.invalid/import/<nombre>`.** `.invalid` no resuelve nunca, así que solo el proxy puede contestar; no se abre ningún puerto nuevo ni se suma un comando que el agente pueda correr.
+- **Se aprueba cada vez, sin "toda la sesión".** Una importación manda el token y escribe en la bóveda: pasa pocas veces y conviene que el humano la vea siempre. Si la auditoría no pudo grabar la aprobación, el token no sale.
+- **Valores de menos de 8 bytes no se guardan ni se tapan** (status `short`). Tapar cada `true`, `1` o `3000` rompería las respuestas, y no son secretos.
+- **Un nombre que contiene un valor rechaza todo.** Los nombres van a la auditoría y a la bóveda sin tapar: si uno es el valor de otra variable, ahí se filtraría. Lo encontró la revisión, con su test.
+- **Un valor con NUL, UTF-8 inválido o de más de 64 KiB rechaza todo.** Es una respuesta rara; es mejor frenar que guardar la mitad.
+- **Vercel: lo `sensitive` vuelve como `unreadable` y igual pasa por el inventario.** El proveedor no entrega el valor, así que no hay nada que guardar ni tapar, pero el agente sabe que existe y que hay que rotarlo. Lo esperable es que con el tiempo la mayoría sea así: mejor, porque ni BitGoTe ni el agente lo ven.
+- **Vercel paginado o con variables de producción ocultas al token: falla.** El parámetro de página no está documentado y no se adivina; lo que el token no ve no se puede tapar.
+- **Railway: sus variables de sistema se ignoran.** `RAILWAY_PROJECT_NAME`, `RAILWAY_ENVIRONMENT_NAME`, dominios, IDs y las de git no son secretos. Si se importaran, se taparían palabras como `production` o `sistemazona` en todas las respuestas, y un nombre como `PRODUCTION_DB_URL` haría fallar la importación entera por la regla anterior. Se ignoran solo por nombre exacto, con la lista de la documentación de Railway, no por el prefijo `RAILWAY_`: una variable que no está en la lista se importa como cualquier otra (fail closed). Lo mismo que Vercel con `type: system`.
+- **Railway usa el header `Project-Access-Token`.** Es el de los tokens de proyecto, que son los que limitan a un proyecto y entorno.
+- **No pisa nada.** Lo que ya está en la bóveda queda como estaba (`kept`), pero el valor del proveedor igual se tapa. Primero se suma a la redacción y después se guarda: si guardar falla, igual queda tapado.
+- **El host del proveedor tiene que resolver a una IP pública.** No lo escribió el humano en la política, así que no puede llevar a la red local.
+- **¿El humano puede ver los valores importados?** No hay comando que imprima un valor, ni para lo importado ni para nada. Si hace falta verlo, se mira en el panel del proveedor.
+
+**Lo que esto no cierra.**
+
+- Si el token del proveedor puede leer más de lo importado, eso no se tapa: hay que importar todo lo que el token ve y limitar su regla a escritura.
+- Si el agente puede deployar código que imprima el entorno en los logs, ningún proxy lo frena: en la sesión de rotación no se le da escritura en el repo ni en los deploys de código.
+
 ## Reglas que no se rompen
 
 1. El valor de un secreto nunca sale del proceso, salvo hacia el servidor que permite la política. No va a logs, errores, auditoría, argv, variables de entorno ni archivos temporales.
@@ -154,7 +214,8 @@ Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `test-kdf` y `govulnche
 | `redact` | Tapa el valor crudo, en hex, base64 y con escape JSON o URL | ✅ |
 | `audit` | Registro JSONL de qué secreto se usó, qué host se bloqueó y quién aprobó. Nunca valores; si el registro falla, el proxy se detiene | ✅ |
 | `cli` | `init`, `secret set/gen/ls/rm`, `policy check/approve/summary`, `proxy`, `run`, `setup` (y `setup --undo`). Flujo real probado con `curl` contra un servidor TLS local | ✅ |
-| `proxy` | CONNECT con token, control de salida, túnel o intercepción según la política, sustitución escapada en headers y body (JSON y form), redacción de la respuesta y aprobación humana por la TTY | ✅ |
+| `proxy` | CONNECT con token, control de salida, túnel o intercepción según la política, sustitución escapada en headers y body (JSON y form), redacción de la respuesta, aprobación humana por la TTY e importación de variables (`bitgote.invalid/import/<nombre>`) | ✅ |
+| `provider` | Adaptadores fijos de Railway y Vercel para importar variables: pedido armado en el código, respuesta leída con tipos fijos, nunca devuelve el cuerpo | ✅ |
 | `isolate` | El plan que imprime `setup` (usuario, nftables, sudoers, ACL) y el que lo deshace, la verificación que hace `run` antes de lanzar al agente y el lanzamiento con `sudo -n -u`. Nunca ejecuta nada con privilegios ni corre como root | ✅ tests y prueba de red a mano |
 
 ## Qué falta para v0.1
@@ -164,7 +225,7 @@ Ordenado por las fases de [`docs/plan-mvp.md`](docs/plan-mvp.md).
 | Fase | Qué | Pilar |
 |---|---|---|
 | 5b | Aislamiento por usuario (`bitgote-agent`, nftables, `bitgote setup`): hecho, con tests y prueba de red a mano | 4 |
-| 6 | Pruebas de seguridad de punta a punta y prueba real | Railway y Vercel descartables; después Sistema Zona |
+| 6 | Pruebas de seguridad de punta a punta, prueba real (la importación de variables ya está, con tests) | Rotar las variables de Sistema Zona en Railway y Vercel |
 | 7 | `docs/threat-model.md`, licencia, demo grabada, landing | Repo y landing el mismo día |
 
 ## Siguiente release

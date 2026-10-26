@@ -74,7 +74,7 @@ func TestParseNetworkRejects(t *testing.T) {
 		src     string
 		wantMsg string
 	}{
-		{name: "neither secrets nor network", src: "version: 1\nproject: p\n", wantMsg: "no secrets or network"},
+		{name: "neither secrets nor network", src: "version: 1\nproject: p\n", wantMsg: "no secrets, network or import"},
 		{name: "empty network", src: "version: 1\nproject: p\nnetwork: {}\n", wantMsg: "network"},
 		{name: "null network", src: "version: 1\nproject: p\nnetwork:\n", wantMsg: "empty value"},
 		{name: "empty allow", src: "version: 1\nproject: p\nnetwork:\n  default: ask\n  allow: []\n", wantMsg: "allow"},

@@ -36,6 +36,8 @@ func TestSummaryExample(t *testing.T) {
 		{"tunnel", "host=github.com todo el host (sin abrir el TLS)"},
 		{"inspected", "host=api.github.com método=GET ruta=/repos/*\n"},
 		{"local", "host=127.0.0.1:8080 todo el host (sin abrir el TLS)"},
+		{"import", "\nImport: vercel-web\n  proveedor=vercel proyecto=sistemazona-web target=production\n" +
+			"  token=sistemazona/prod/VERCEL_TOKEN, enviado a api.vercel.com\n  guarda en sistemazona/prod-web/\n  renombra db-url -> DB_URL\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,6 +52,19 @@ func TestSummaryExample(t *testing.T) {
 	// Refs come sorted: API_URL before VERCEL_TOKEN.
 	if strings.Index(got, "prod/API_URL") > strings.Index(got, "prod/VERCEL_TOKEN") {
 		t.Error("references not sorted")
+	}
+}
+
+func TestSummaryRailwayImport(t *testing.T) {
+	src := "version: 1\nproject: zona\nimport:\n  api:\n    provider: railway\n    token: zona/prod/RW\n" +
+		"    project: p1\n    environment: e1\n    service: s1\n    into: prod-api\n"
+	p, err := policy.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "  proveedor=railway proyecto=p1 entorno=e1 servicio=s1\n  token=zona/prod/RW, enviado a backboard.railway.com\n"
+	if got := summary(p); !strings.Contains(got, want) {
+		t.Errorf("summary lacks %q:\n%s", want, got)
 	}
 }
 

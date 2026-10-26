@@ -16,6 +16,10 @@ const connectOK = "HTTP/1.1 200 Connection established\r\n\r\n"
 // connect handles a CONNECT the token already authorized.
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	host, route, err := s.policy.Route(r.URL.Host)
+	if host == importHost {
+		s.importConn(w)
+		return
+	}
 	switch route {
 	case policy.RouteDeny:
 		s.deny(w, host, http.StatusForbidden, err)

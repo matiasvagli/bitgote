@@ -23,8 +23,9 @@ func TestNew(t *testing.T) {
 	}{
 		{name: "set", ref: ref, value: v, origin: OriginSet},
 		{name: "generated", ref: ref, value: v, origin: OriginGenerated},
+		{name: "imported", ref: ref, value: v, origin: OriginImported},
 		{name: "zero value", ref: ref, value: Value{}, origin: OriginSet, wantErr: ErrValueEmpty},
-		{name: "unknown origin", ref: ref, value: v, origin: "imported", wantErr: ErrInvalidOrigin},
+		{name: "unknown origin", ref: ref, value: v, origin: "pasted", wantErr: ErrInvalidOrigin},
 		{name: "invalid ref", ref: Ref{Project: "X", Env: "prod", Name: "A"}, value: v, origin: OriginSet, wantErr: ErrInvalidRef},
 	}
 	for _, tt := range tests {

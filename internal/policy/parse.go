@@ -27,6 +27,7 @@ type file struct {
 	Project string                `yaml:"project"`
 	Secrets map[string]secretSpec `yaml:"secrets"`
 	Network *networkSpec          `yaml:"network"`
+	Import  map[string]importSpec `yaml:"import"`
 }
 
 type secretSpec struct {
@@ -126,8 +127,8 @@ func (f file) build() (*Policy, error) {
 		return nil, invalid("version must be 1")
 	case f.Project == "":
 		return nil, invalid("project is required")
-	case f.Secrets == nil && f.Network == nil:
-		return nil, invalid("no secrets or network defined")
+	case f.Secrets == nil && f.Network == nil && f.Import == nil:
+		return nil, invalid("no secrets, network or import defined")
 	case f.Secrets != nil && len(f.Secrets) == 0:
 		return nil, invalid("secrets: empty section, remove it")
 	case f.Network != nil && f.Network.Default == nil && f.Network.Allow == nil:
@@ -145,6 +146,11 @@ func (f file) build() (*Policy, error) {
 		}
 		p.network = n
 	}
+	imports, err := buildImports(f.Project, f.Import)
+	if err != nil {
+		return nil, err
+	}
+	p.imports = imports
 	// Sorted so the first error reported does not depend on map order.
 	for _, key := range slices.Sorted(maps.Keys(f.Secrets)) {
 		ref, err := secret.ParseRef(key)

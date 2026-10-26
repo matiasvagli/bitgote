@@ -30,4 +30,9 @@ var (
 	ErrCompressed    = errors.New("upstream response is compressed")
 	ErrUpstream      = errors.New("upstream request failed")
 	ErrAuditDown     = errors.New("audit log is not working, secrets are not sent")
+
+	ErrImportRequest    = errors.New("import is post /import/<name> with an empty body")
+	ErrImportNotAllowed = errors.New("import not in the policy")
+	ErrImportDenied     = errors.New("import not approved")
+	ErrImportFailed     = errors.New("import failed")
 )

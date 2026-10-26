@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
@@ -21,22 +22,44 @@ import (
 const MaxInput = 16 << 20
 
 // Redactor holds every form of the values it hides, which gives the values
-// away as much as the values themselves. It never prints them.
+// away as much as the values themselves. It never prints them. It is safe
+// for concurrent use.
 type Redactor struct {
+	// Behind a pointer so Format can keep its value receiver without
+	// copying the lock.
+	s *state
+}
+
+type state struct {
+	mu       sync.RWMutex
 	patterns [][]byte
 }
 
 // New copies values; the caller can wipe its buffers right after.
 func New(values [][]byte) (*Redactor, error) {
+	r := &Redactor{s: new(state)}
+	if err := r.Add(values); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Add starts hiding more values, as New does. If one is too short, none is
+// added.
+func (r *Redactor) Add(values [][]byte) error {
 	var ps [][]byte
 	for _, v := range values {
 		if len(v) < secret.MinValueLen {
-			return nil, fmt.Errorf("%w: minimum is %d bytes", ErrValueTooShort, secret.MinValueLen)
+			return fmt.Errorf("%w: minimum is %d bytes", ErrValueTooShort, secret.MinValueLen)
 		}
 		ps = append(ps, patterns(v)...)
 	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	ps = append(ps, r.s.patterns...)
 	slices.SortFunc(ps, bytes.Compare)
-	return &Redactor{patterns: slices.CompactFunc(ps, bytes.Equal)}, nil
+	r.s.patterns = slices.CompactFunc(ps, bytes.Equal)
+	return nil
 }
 
 // Format takes precedence over String and GoString for every verb.
@@ -51,6 +74,8 @@ func (r *Redactor) Redact(in []byte) []byte {
 	if len(in) > MaxInput {
 		return []byte(secret.Placeholder)
 	}
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
 	spans := r.find(identity(in), nil)
 	if bytes.IndexByte(in, '\\') >= 0 {
 		spans = r.find(decodeJSON(in), spans)
@@ -75,10 +100,12 @@ func (r *Redactor) ContainsFold(in []byte) bool {
 	if len(in) > MaxInput {
 		return true
 	}
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
 	views := []view{identity(in), decodeJSON(in), decodeURL(in, false), decodeURL(in, true)}
 	for _, v := range views {
 		text := bytes.ToLower(v.text)
-		for _, p := range r.patterns {
+		for _, p := range r.s.patterns {
 			if bytes.Contains(text, bytes.ToLower(p)) {
 				return true
 			}
@@ -87,9 +114,10 @@ func (r *Redactor) ContainsFold(in []byte) bool {
 	return false
 }
 
-// find adds where each pattern shows up in v, overlaps included.
+// find adds where each pattern shows up in v, overlaps included. The
+// caller holds the read lock.
 func (r *Redactor) find(v view, spans []span) []span {
-	for _, p := range r.patterns {
+	for _, p := range r.s.patterns {
 		for i := 0; ; i++ {
 			j := bytes.Index(v.text[i:], p)
 			if j < 0 {

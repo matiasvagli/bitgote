@@ -42,6 +42,9 @@ type Config struct {
 // secretSource is the vault, already open.
 type secretSource interface {
 	Get(secret.Ref) (secret.Secret, error)
+	// AddNew stores the secrets whose refs it doesn't have yet and returns
+	// the ones it kept as they were. It never overwrites.
+	AddNew([]secret.Secret) (kept []secret.Ref, err error)
 }
 
 // Server is the proxy. It only accepts CONNECT, from clients that know the

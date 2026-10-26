@@ -10,6 +10,7 @@ const (
 	EventSecret    EventKind = "secret"    // Ref's value went to Host in a request
 	EventRequest   EventKind = "request"   // a request went to Host and got Status
 	EventApproval  EventKind = "approval"  // the human answered Reason about Host, or Ref on Host
+	EventImport    EventKind = "import"    // Ref was read from the provider at Host; Reason is new, kept, short or unreadable
 )
 
 // Event is what the proxy reports for the audit log. It names hosts,

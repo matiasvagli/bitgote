@@ -3,9 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io/fs"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
+	"github.com/matiasvagli/bitgote/internal/isolate"
 	"github.com/matiasvagli/bitgote/internal/tty"
 )
 
@@ -91,15 +95,81 @@ func (f *fakeTerminal) Close() error {
 	return nil
 }
 
+// fakeHost is a machine where bitgote-agent exists and the home is closed.
+// Tests break one thing at a time: no test needs root or a real agent user.
+type fakeHost struct {
+	human, agent isolate.Account
+	noAgent      bool
+	files        map[string]isolate.FileInfo
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{
+		human: isolate.Account{Name: "human", UID: 1000, Home: "/home/human", Groups: []int{1000, 27}},
+		agent: isolate.Account{Name: isolate.AgentUser, UID: 1001, Home: "/home/bitgote-agent", Groups: []int{1001}},
+		files: map[string]isolate.FileInfo{
+			"/home/human": {Mode: fs.ModeDir | 0o750, UID: 1000},
+		},
+	}
+}
+
+func (h *fakeHost) Current() (isolate.Account, error) { return h.human, nil }
+
+func (h *fakeHost) Lookup(name string) (isolate.Account, error) {
+	if h.noAgent || name != isolate.AgentUser {
+		return isolate.Account{}, isolate.ErrUserMissing
+	}
+	return h.agent, nil
+}
+
+func (h *fakeHost) Stat(path string) (isolate.FileInfo, error) {
+	fi, ok := h.files[path]
+	if !ok {
+		return isolate.FileInfo{}, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrNotExist}
+	}
+	return fi, nil
+}
+
+func (h *fakeHost) Lstat(path string) (isolate.FileInfo, error) { return h.Stat(path) }
+
+// directCmd starts the agent's command itself, with the environment sudo
+// would have kept: the tests do not go through sudo.
+func directCmd(l isolate.Launch) *exec.Cmd {
+	cmd := exec.Command(l.Command[0], l.Command[1:]...)
+	cmd.Env = l.Env
+	return cmd
+}
+
 // newTestApp is an app whose terminal is term and whose output goes to
-// the returned buffers.
+// the returned buffers. Its machine is a fakeHost and it has no share dir, so
+// run refuses to start until newRunApp gives it one.
 func newTestApp(term *fakeTerminal) (*app, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
 	a := newApp(&stdout, &stderr)
 	a.openTerminal = func() (terminal, error) { return term, nil }
 	a.now = func() time.Time { return time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC) }
+	a.host = newFakeHost()
+	a.newCmd = directCmd
+	a.shareDir = ""
+	a.readFile = func(string) ([]byte, error) { return []byte("0\n"), nil }
 	return a, &stdout, &stderr
 }
+
+// newRunApp is a newTestApp that can run commands: its share dir is a real
+// temporary directory, owned by the human of the fake host.
+func newRunApp(t *testing.T, term *fakeTerminal) (*app, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	a, stdout, stderr := newTestApp(term)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.shareDir = dir
+	a.fakeHost().files[dir] = isolate.FileInfo{Mode: fs.ModeDir | 0o755, UID: 1000}
+	return a, stdout, stderr
+}
+
+func (a *app) fakeHost() *fakeHost { return a.host.(*fakeHost) }
 
 // wiped reports whether every byte of every buffer is zero.
 func wiped(bufs [][]byte) bool {

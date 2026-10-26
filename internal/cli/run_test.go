@@ -25,14 +25,19 @@ func envMap(env []string) map[string]string {
 func TestAgentEnv(t *testing.T) {
 	info := proxyInfo{Addr: "127.0.0.1:4321", Token: testToken, CA: "/run/bitgote/ca.pem"}
 	base := []string{
-		"PATH=/usr/bin", "HOME=/home/x",
+		"TERM=xterm", "COLORTERM=truecolor", "LANG=es_AR.UTF-8", "LC_ALL=C", "LC_CTYPE=C.UTF-8", "TZ=UTC",
+		// Whatever else the human's shell has stays out: the agent runs as
+		// another user and gets only what it needs to draw its output.
+		"PATH=/usr/bin", "HOME=/home/x", "SHELL=/bin/zsh", "USER=x",
+		"AWS_SECRET_ACCESS_KEY=hunter2hunter2", "GITHUB_TOKEN=ghp_abc", "SSH_AUTH_SOCK=/run/user/1000/agent",
+		"DISPLAY=:0", "XDG_RUNTIME_DIR=/run/user/1000", "LD_PRELOAD=/evil.so",
 		"NO_PROXY=*", "no_proxy=*", "HTTP_PROXY=http://evil:1", "http_proxy=http://evil:1",
 		"HTTPS_PROXY=http://evil:2", "https_proxy=http://evil:2",
 		"ALL_PROXY=socks5://evil:3", "all_proxy=socks5://evil:3",
 		"SSL_CERT_FILE=/evil.pem", "CURL_CA_BUNDLE=/evil.pem",
 		"REQUESTS_CA_BUNDLE=/evil.pem", "NODE_EXTRA_CA_CERTS=/evil.pem",
 	}
-	env := agentEnv(base, info, "/run/bitgote/bundle-1.pem")
+	env := agentEnv(base, info, "/var/lib/bitgote/bundle-1.pem", "/var/lib/bitgote/ca-1.pem")
 
 	seen := map[string]int{}
 	for _, kv := range env {
@@ -48,13 +53,14 @@ func TestAgentEnv(t *testing.T) {
 	got := envMap(env)
 	proxyURL := "http://bitgote:" + testToken + "@127.0.0.1:4321"
 	want := map[string]string{
-		"PATH": "/usr/bin", "HOME": "/home/x",
+		"TERM": "xterm", "COLORTERM": "truecolor", "LANG": "es_AR.UTF-8",
+		"LC_ALL": "C", "LC_CTYPE": "C.UTF-8", "TZ": "UTC",
 		"HTTPS_PROXY": proxyURL, "https_proxy": proxyURL,
 		"HTTP_PROXY": "", "http_proxy": "", "ALL_PROXY": "", "all_proxy": "",
 		"NO_PROXY": "", "no_proxy": "",
-		"SSL_CERT_FILE": "/run/bitgote/bundle-1.pem", "CURL_CA_BUNDLE": "/run/bitgote/bundle-1.pem",
-		"REQUESTS_CA_BUNDLE":  "/run/bitgote/bundle-1.pem",
-		"NODE_EXTRA_CA_CERTS": "/run/bitgote/ca.pem",
+		"SSL_CERT_FILE": "/var/lib/bitgote/bundle-1.pem", "CURL_CA_BUNDLE": "/var/lib/bitgote/bundle-1.pem",
+		"REQUESTS_CA_BUNDLE":  "/var/lib/bitgote/bundle-1.pem",
+		"NODE_EXTRA_CA_CERTS": "/var/lib/bitgote/ca-1.pem",
 	}
 	for k, v := range want {
 		if g, ok := got[k]; !ok || g != v {
@@ -62,7 +68,12 @@ func TestAgentEnv(t *testing.T) {
 		}
 	}
 	if len(got) != len(want) {
-		t.Errorf("env has %d names, want %d: nothing else is added", len(got), len(want))
+		t.Errorf("env has %d names, want %d: nothing else is passed on: %v", len(got), len(want), env)
+	}
+	for _, kv := range env {
+		if strings.Contains(kv, info.CA) {
+			t.Errorf("%q names the proxy's private CA file, which the agent cannot read", kv)
+		}
 	}
 }
 
@@ -131,8 +142,10 @@ func TestWriteBundle(t *testing.T) {
 	if filepath.Dir(path) != dir {
 		t.Errorf("bundle at %s, want it in %s", path, dir)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Errorf("bundle mode = %v, want 0600", fi.Mode().Perm())
+	// Public on purpose: the agent runs as another user and has to read it.
+	// It holds certificates and no key.
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
+		t.Errorf("bundle mode = %v, want 0644", fi.Mode().Perm())
 	}
 	data, _ := os.ReadFile(path)
 	var names []string
@@ -248,7 +261,7 @@ func TestRunWithoutProxy(t *testing.T) {
 			path, _ := runFilePath()
 			tt.setup(t, filepath.Dir(path))
 			marker := filepath.Join(t.TempDir(), "ran")
-			a, _, _ := newTestApp(&fakeTerminal{})
+			a, _, _ := newRunApp(t, &fakeTerminal{})
 			err := runRun(a, []string{"--", "touch", marker})
 			if !errors.Is(err, ErrNoProxy) {
 				t.Errorf("err = %v, want ErrNoProxy", err)
@@ -261,11 +274,11 @@ func TestRunWithoutProxy(t *testing.T) {
 }
 
 func TestRunLaunchesWithTheProxyEnv(t *testing.T) {
-	info, dir := liveProxy(t)
+	info, _ := liveProxy(t)
 	t.Setenv("NO_PROXY", "*")
 	t.Setenv("SSL_CERT_FILE", "/evil.pem")
 
-	a, stdout, stderr := newTestApp(&fakeTerminal{})
+	a, stdout, stderr := newRunApp(t, &fakeTerminal{})
 	script := `echo "proxy=$HTTPS_PROXY"; echo "noproxy=[$NO_PROXY]"; echo "bundle=$SSL_CERT_FILE"; test -f "$SSL_CERT_FILE" && echo "bundle-exists"; exit 3`
 	code := a.run([]string{"run", "--", "sh", "-c", script})
 
@@ -288,15 +301,14 @@ func TestRunLaunchesWithTheProxyEnv(t *testing.T) {
 	if strings.Contains(out, "/evil.pem") {
 		t.Error("the inherited SSL_CERT_FILE reached the command")
 	}
-	left, _ := filepath.Glob(filepath.Join(dir, "bundle-*.pem"))
-	if len(left) != 0 {
-		t.Errorf("bundles left behind: %v", left)
+	if left, _ := os.ReadDir(a.shareDir); len(left) != 0 {
+		t.Errorf("files left in the share dir: %v", left)
 	}
 }
 
 func TestRunExitCodeZero(t *testing.T) {
 	liveProxy(t)
-	a, _, stderr := newTestApp(&fakeTerminal{})
+	a, _, stderr := newRunApp(t, &fakeTerminal{})
 	if code := a.run([]string{"run", "--", "true"}); code != exitOK {
 		t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -304,7 +316,7 @@ func TestRunExitCodeZero(t *testing.T) {
 
 func TestRunCommandNotFound(t *testing.T) {
 	liveProxy(t)
-	a, _, stderr := newTestApp(&fakeTerminal{})
+	a, _, stderr := newRunApp(t, &fakeTerminal{})
 	if code := a.run([]string{"run", "--", "bitgote-no-such-command"}); code != exitErr {
 		t.Errorf("exit code = %d, want %d", code, exitErr)
 	}
@@ -316,7 +328,7 @@ func TestRunCommandNotFound(t *testing.T) {
 func TestRunUsage(t *testing.T) {
 	liveProxy(t)
 	for _, args := range [][]string{{"run"}, {"run", "--"}, {"run", "-x", "true"}} {
-		a, _, _ := newTestApp(&fakeTerminal{})
+		a, _, _ := newRunApp(t, &fakeTerminal{})
 		if code := a.run(args); code != exitUsage {
 			t.Errorf("%v: exit code = %d, want %d", args, code, exitUsage)
 		}
@@ -328,7 +340,7 @@ func TestRunUsage(t *testing.T) {
 func TestCommandsRegistered(t *testing.T) {
 	for _, name := range []string{
 		"init", "secret set", "secret gen", "secret ls", "secret rm",
-		"policy check", "policy approve", "proxy", "run",
+		"policy check", "policy approve", "proxy", "run", "setup",
 	} {
 		if _, rest, ok := find(strings.Fields(name)); !ok || len(rest) != 0 {
 			t.Errorf("command %q is not registered", name)

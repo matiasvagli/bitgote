@@ -9,8 +9,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/matiasvagli/bitgote/internal/isolate"
+	"github.com/matiasvagli/bitgote/internal/vault"
 )
 
 func init() {
@@ -33,15 +37,6 @@ var rootFiles = []string{
 	"/etc/ssl/cert.pem",
 }
 
-// proxyVars are the variables run sets. Whatever the human's shell had in
-// them is dropped first: an inherited NO_PROXY would skip the proxy, and an
-// inherited CA bundle would not trust the proxy's CA.
-var proxyVars = []string{
-	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
-	"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
-	"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
-}
-
 // ExitError is returned by run when the command it launched exits with a
 // non-zero code, so that bitgote exits with the same one.
 type ExitError struct{ Code int }
@@ -51,6 +46,11 @@ func (e ExitError) Error() string { return fmt.Sprintf("command exited with code
 func runRun(a *app, args []string) error {
 	rest, err := parseFlags("run", args, 1, math.MaxInt, nil)
 	if err != nil {
+		return err
+	}
+	// Before anything else: an agent that runs as the human can read the vault
+	// and the proxy's token, so without the isolation nothing is launched.
+	if err := a.checkIsolation(); err != nil {
 		return err
 	}
 	infoPath, err := runFilePath()
@@ -78,14 +78,24 @@ func runRun(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	bundle, err := writeBundle(dir, roots, ca)
+	// The agent is another user: it reads the bundle and the CA from the share
+	// dir, not from the private run dir. Neither holds a key.
+	bundle, err := writeBundle(a.shareDir, roots, ca)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(bundle)
+	caCopy, err := writePublic(a.shareDir, "ca-*.pem", ca)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(caCopy)
 
-	cmd := exec.Command(rest[0], rest[1:]...)
-	cmd.Env = agentEnv(os.Environ(), info, bundle)
+	launch, err := isolate.NewLaunch(isolate.SudoPath, isolate.AgentUser, agentEnv(os.Environ(), info, bundle, caCopy), rest)
+	if err != nil {
+		return err
+	}
+	cmd := a.newCmd(launch)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
 
 	// The terminal sends ^C to the command too; bitgote just has to outlive
@@ -95,7 +105,8 @@ func runRun(a *app, args []string) error {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", rest[0], err)
+		// What failed to start is sudo, not the agent's command.
+		return fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 	done := make(chan struct{})
 	defer close(done)
@@ -131,16 +142,37 @@ func exitStatus(err error) error {
 	return ExitError{Code: ee.ExitCode()}
 }
 
-// agentEnv is base with the proxy and the CA set and nothing else added:
-// no secret goes through the environment.
-func agentEnv(base []string, info proxyInfo, bundle string) []string {
-	managed := make(map[string]bool, len(proxyVars))
-	for _, k := range proxyVars {
-		managed[k] = true
+// checkIsolation verifies that the agent can run as another user that cannot
+// read the human's files. The vault is where it is always looked for.
+func (a *app) checkIsolation() error {
+	vaultPath, err := vault.DefaultPath()
+	if err != nil {
+		return err
 	}
-	env := make([]string, 0, len(base)+len(proxyVars))
+	_, err = isolate.Check(a.host, isolate.Spec{AgentUser: isolate.AgentUser, VaultPath: vaultPath, ShareDir: a.shareDir})
+	return err
+}
+
+// sudoCmd starts the agent's command as the agent user. The environment is the
+// one of the sudo process: the values never go in argv.
+func sudoCmd(l isolate.Launch) *exec.Cmd {
+	cmd := exec.Command(l.Argv[0], l.Argv[1:]...)
+	cmd.Env = l.Env
+	return cmd
+}
+
+// terminalVars are the only variables of the human's environment the agent
+// gets: they are what a program needs to draw its output. The rest (PATH, HOME,
+// tokens, SSH_AUTH_SOCK) is the human's, and the agent is another user.
+var terminalVars = []string{"TERM", "COLORTERM", "LANG", "LC_ALL", "LC_CTYPE", "TZ"}
+
+// agentEnv is the whole environment of the agent: a few terminal variables
+// from base plus the proxy and the CA. No secret goes through it. ca is the
+// public copy of the proxy's CA, which Node adds to its own roots.
+func agentEnv(base []string, info proxyInfo, bundle, ca string) []string {
+	env := make([]string, 0, len(terminalVars)+12) // 12: the variables set below
 	for _, kv := range base {
-		if k, _, _ := strings.Cut(kv, "="); !managed[k] {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains(terminalVars, k) {
 			env = append(env, kv)
 		}
 	}
@@ -150,7 +182,7 @@ func agentEnv(base []string, info proxyInfo, bundle string) []string {
 		"HTTP_PROXY=", "http_proxy=", "ALL_PROXY=", "all_proxy=", "NO_PROXY=", "no_proxy=",
 		"SSL_CERT_FILE="+bundle, "CURL_CA_BUNDLE="+bundle, "REQUESTS_CA_BUNDLE="+bundle,
 		// Node adds this one to its own roots, so it gets the CA alone.
-		"NODE_EXTRA_CA_CERTS="+info.CA,
+		"NODE_EXTRA_CA_CERTS="+ca,
 	)
 }
 
@@ -170,21 +202,31 @@ func systemRoots() ([]byte, error) {
 	return nil, ErrNoSystemRoots
 }
 
-// writeBundle writes the system roots and the proxy's CA to a new private
-// file in dir, which the caller removes.
+// writeBundle writes the system roots and the proxy's CA to a new public file
+// in dir, which the caller removes.
 func writeBundle(dir string, roots, ca []byte) (string, error) {
-	f, err := os.CreateTemp(dir, "bundle-*.pem")
-	if err != nil {
-		return "", fmt.Errorf("create ca bundle: %w", err)
-	}
 	// The roots may or may not end in a newline.
-	_, err = f.Write(append(append(append([]byte{}, roots...), '\n'), ca...))
+	return writePublic(dir, "bundle-*.pem", append(append(append([]byte{}, roots...), '\n'), ca...))
+}
+
+// writePublic writes data to a new file in dir that every user can read. Only
+// for what is public (certificates, never a key): the agent is another user and
+// has to read it. The caller removes it.
+func writePublic(dir, pattern string, data []byte) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", fmt.Errorf("create public file: %w", err)
+	}
+	err = f.Chmod(0o644)
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		os.Remove(f.Name())
-		return "", fmt.Errorf("write ca bundle: %w", err)
+		return "", fmt.Errorf("write public file: %w", err)
 	}
 	return f.Name(), nil
 }

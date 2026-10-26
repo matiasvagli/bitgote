@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/matiasvagli/bitgote/internal/isolate"
 	"github.com/matiasvagli/bitgote/internal/tty"
 )
 
@@ -29,11 +31,17 @@ func Run(args []string) int {
 	return newApp(os.Stdout, os.Stderr).run(args)
 }
 
-// app is what every command gets. Tests replace the terminal with a fake.
+// app is what every command gets. Tests replace the terminal, the machine
+// and the way the agent is launched with fakes.
 type app struct {
 	stdout, stderr io.Writer
 	openTerminal   func() (terminal, error)
 	now            func() time.Time
+
+	host     isolate.System                 // users and file modes of the machine
+	newCmd   func(isolate.Launch) *exec.Cmd // how the agent's process is built
+	shareDir string                         // public files run hands to the agent
+	readFile func(path string) ([]byte, error)
 }
 
 // terminal is the human's terminal: *tty.Terminal outside tests. Passphrases
@@ -57,7 +65,11 @@ func newApp(stdout, stderr io.Writer) *app {
 			}
 			return t, nil
 		},
-		now: time.Now,
+		now:      time.Now,
+		host:     isolate.OS{},
+		newCmd:   sudoCmd,
+		shareDir: isolate.ShareDir,
+		readFile: os.ReadFile,
 	}
 }
 

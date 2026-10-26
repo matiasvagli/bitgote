@@ -2,7 +2,9 @@ package cli
 
 import (
 	"errors"
+	"syscall"
 
+	"github.com/matiasvagli/bitgote/internal/isolate"
 	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/secret"
 	"github.com/matiasvagli/bitgote/internal/tty"
@@ -42,6 +44,15 @@ var messages = []struct {
 	{ErrInsecureRunDir, "los datos del proxy o su carpeta tienen permisos inseguros"},
 	{ErrNoSystemRoots, "no encontré los certificados raíz del sistema"},
 	{ErrAuditFailed, "no se pudo escribir la auditoría; el proxy se cerró por seguridad"},
+	{isolate.ErrUserMissing, "el usuario " + isolate.AgentUser + " no existe; corré bitgote setup y ejecutá los comandos que imprime"},
+	{isolate.ErrUserUnsafe, isolate.AgentUser + " comparte usuario o grupo con vos; tiene que tener su propio grupo y ninguno tuyo"},
+	{isolate.ErrRunningAsRoot, "bitgote no corre como root; usá tu usuario"},
+	{isolate.ErrHomeOpen, "tu carpeta personal está abierta a otros usuarios; cerrala con chmod o-rwx (bitgote setup muestra el comando)"},
+	{isolate.ErrVaultOpen, "la bóveda o su carpeta están abiertas al grupo o a otros usuarios"},
+	{isolate.ErrShareDir, "la carpeta de archivos públicos no sirve; bitgote setup muestra cómo crearla"},
+	{isolate.ErrBadConfig, "los datos para el aislamiento no son válidos"},
+	{isolate.ErrBadLaunch, "no se pudo armar el lanzamiento del agente"},
+	{syscall.EADDRINUSE, "el puerto del proxy está ocupado; elegí otro con --port (y el mismo en bitgote setup)"},
 	{tty.ErrNoTerminal, "no hay terminal: bitgote solo pregunta por /dev/tty"},
 	{tty.ErrInterrupted, "cancelado"},
 	{tty.ErrCanceled, "cancelado"},

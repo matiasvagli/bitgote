@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 
 func init() {
 	commands = append(commands, command{
-		name: "proxy", args: "[--policy archivo]", help: "levanta el proxy; las aprobaciones se contestan en esta pestaña",
+		name: "proxy", args: "[--policy archivo] [--port N]", help: "levanta el proxy; las aprobaciones se contestan en esta pestaña",
 		run: runProxy,
 	})
 }
@@ -33,13 +34,18 @@ const prSetDumpable = 4
 
 func runProxy(a *app, args []string) error {
 	policyPath := policyFile
+	var port *int
 	if _, err := parseFlags("proxy", args, 0, 0, func(fs *flag.FlagSet) {
 		fs.StringVar(&policyPath, "policy", policyFile, "")
+		port = portFlag(fs)
 	}); err != nil {
 		return err
 	}
+	if err := checkPort(*port); err != nil {
+		return err
+	}
 	return a.withTerminal(func(t terminal) error {
-		pr, err := a.startProxy(t, policyPath)
+		pr, err := a.startProxy(t, policyPath, *port)
 		if err != nil {
 			return err
 		}
@@ -68,8 +74,9 @@ type proxyRun struct {
 
 // startProxy checks everything it can before asking for the passphrase,
 // then unlocks the vault, checks that the policy is the approved one and
-// starts serving. Nothing is left behind on error.
-func (a *app) startProxy(t terminal, policyPath string) (pr *proxyRun, err error) {
+// starts serving on 127.0.0.1:port, or on any free port if port is 0. Nothing
+// is left behind on error.
+func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun, err error) {
 	infoPath, err := runFilePath()
 	if err != nil {
 		return nil, err
@@ -147,7 +154,7 @@ func (a *app) startProxy(t terminal, policyPath string) (pr *proxyRun, err error
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}

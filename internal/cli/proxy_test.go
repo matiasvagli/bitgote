@@ -148,7 +148,7 @@ func TestStartProxy(t *testing.T) {
 
 	term := passTerminal()
 	a, _, _ := newTestApp(term)
-	pr, err := a.startProxy(term, file)
+	pr, err := a.startProxy(term, file, 0)
 	if err != nil {
 		t.Fatalf("startProxy: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestStartProxy(t *testing.T) {
 	// Another proxy is refused before it asks for anything.
 	term2 := passTerminal()
 	a2, _, _ := newTestApp(term2)
-	if _, err := a2.startProxy(term2, file); !errors.Is(err, ErrProxyRunning) {
+	if _, err := a2.startProxy(term2, file, 0); !errors.Is(err, ErrProxyRunning) {
 		t.Errorf("second proxy: %v, want ErrProxyRunning", err)
 	}
 	if len(term2.asked) != 0 {
@@ -240,7 +240,7 @@ func TestStartProxyRefusesBeforeAskingForTheVault(t *testing.T) {
 			file := tt.setup(t)
 			term := passTerminal()
 			a, _, _ := newTestApp(term)
-			_, err := a.startProxy(term, file)
+			_, err := a.startProxy(term, file, 0)
 			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
@@ -271,7 +271,7 @@ func TestStartProxyDoesNotServeUnapprovedPolicy(t *testing.T) {
 			preparedVault(t, tt.sealed)
 			term := passTerminal()
 			a, _, _ := newTestApp(term)
-			pr, err := a.startProxy(term, policyAt(t, tt.file))
+			pr, err := a.startProxy(term, policyAt(t, tt.file), 0)
 			if !errors.Is(err, tt.want) || pr != nil {
 				t.Fatalf("startProxy = %v, %v; want %v", pr, err, tt.want)
 			}
@@ -289,7 +289,7 @@ func TestStartProxyWrongPassphrase(t *testing.T) {
 	preparedVault(t, policyBody)
 	term := &fakeTerminal{hidden: [][]byte{[]byte("not the passphrase")}}
 	a, _, _ := newTestApp(term)
-	if _, err := a.startProxy(term, policyAt(t, policyBody)); !errors.Is(err, vault.ErrWrongPassphrase) {
+	if _, err := a.startProxy(term, policyAt(t, policyBody), 0); !errors.Is(err, vault.ErrWrongPassphrase) {
 		t.Errorf("err = %v, want ErrWrongPassphrase", err)
 	}
 	if !wiped(term.given) {

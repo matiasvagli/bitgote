@@ -33,7 +33,7 @@ func TestRunRefusesToLaunchWithBadProxyFiles(t *testing.T) {
 			info, dir := liveProxy(t)
 			tt.setup(t, info, dir)
 			marker := filepath.Join(t.TempDir(), "ran")
-			a, _, _ := newTestApp(&fakeTerminal{})
+			a, _, _ := newRunApp(t, &fakeTerminal{})
 			if err := runRun(a, []string{"--", "touch", marker}); !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
@@ -45,11 +45,11 @@ func TestRunRefusesToLaunchWithBadProxyFiles(t *testing.T) {
 }
 
 // The bundle the command sees holds the system roots and the proxy's CA,
-// and it is gone when the command ends.
+// lives in the share dir and is gone when the command ends.
 func TestRunBundleHasTheRootsAndTheCA(t *testing.T) {
-	_, dir := liveProxy(t)
+	liveProxy(t)
 	out := filepath.Join(t.TempDir(), "bundle")
-	a, _, _ := newTestApp(&fakeTerminal{})
+	a, _, _ := newRunApp(t, &fakeTerminal{})
 	script := `cat "$SSL_CERT_FILE" > "$1"; printf %s "$SSL_CERT_FILE" > "$1.path"`
 	if err := runRun(a, []string{"--", "sh", "-c", script, "sh", out}); err != nil {
 		t.Fatalf("run: %v", err)
@@ -63,8 +63,8 @@ func TestRunBundleHasTheRootsAndTheCA(t *testing.T) {
 		t.Errorf("the command's bundle does not hold exactly the root and the CA:\n%s", data)
 	}
 	path, _ := os.ReadFile(out + ".path")
-	if filepath.Dir(string(path)) != dir {
-		t.Errorf("bundle at %s, want it in %s", path, dir)
+	if filepath.Dir(string(path)) != a.shareDir {
+		t.Errorf("bundle at %s, want it in the share dir %s", path, a.shareDir)
 	}
 	if fileExists(string(path)) {
 		t.Error("the bundle was left behind")

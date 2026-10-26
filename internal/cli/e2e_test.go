@@ -51,8 +51,8 @@ network:
 	preparedVault(t, body)
 
 	term := passTerminal()
-	a, stdout, stderr := newTestApp(term)
-	pr, err := a.startProxy(term, policyAt(t, body))
+	a, stdout, stderr := newRunApp(t, term)
+	pr, err := a.startProxy(term, policyAt(t, body), 0)
 	if err != nil {
 		t.Fatalf("startProxy: %v", err)
 	}

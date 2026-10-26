@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ func TestStartProxyNotDumpableBeforeThePassphrase(t *testing.T) {
 	preparedVault(t, policyBody)
 	term := &dumpableTerminal{fakeTerminal: passTerminal(), atAsk: -1}
 	a, _, _ := newTestApp(term.fakeTerminal)
-	pr, err := a.startProxy(term, policyAt(t, policyBody))
+	pr, err := a.startProxy(term, policyAt(t, policyBody), 0)
 	if err != nil {
 		t.Fatalf("startProxy: %v", err)
 	}
@@ -68,7 +70,7 @@ func TestStartProxyStopsWhenTheAuditLogFails(t *testing.T) {
 	preparedVault(t, policyBody)
 	term := passTerminal()
 	a, _, _ := newTestApp(term)
-	pr, err := a.startProxy(term, policyAt(t, policyBody))
+	pr, err := a.startProxy(term, policyAt(t, policyBody), 0)
 	if err != nil {
 		t.Fatalf("startProxy: %v", err)
 	}
@@ -145,7 +147,7 @@ func TestStartProxyAuditOpenFails(t *testing.T) {
 	}
 	term := passTerminal()
 	a, _, _ := newTestApp(term)
-	if _, err := a.startProxy(term, policyAt(t, policyBody)); err == nil {
+	if _, err := a.startProxy(term, policyAt(t, policyBody), 0); err == nil {
 		t.Fatal("startProxy opened the audit log through a link")
 	}
 	if fileExists(elsewhere) {
@@ -191,4 +193,81 @@ func mustRunFilePath(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// The firewall rule names one port, so the proxy listens on exactly the one it
+// is given, and only on loopback.
+func TestStartProxyListensOnThePort(t *testing.T) {
+	testEnv(t)
+	keepDumpable(t)
+	preparedVault(t, policyBody)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	term := passTerminal()
+	a, _, _ := newTestApp(term)
+	pr, err := a.startProxy(term, policyAt(t, policyBody), port)
+	if err != nil {
+		t.Fatalf("startProxy: %v", err)
+	}
+	t.Cleanup(pr.close)
+	info, err := readProxyInfo(mustRunFilePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := net.JoinHostPort("127.0.0.1", strconv.Itoa(port)); info.Addr != want {
+		t.Errorf("proxy at %s, want %s", info.Addr, want)
+	}
+}
+
+// A port that is taken is an error with a message that says what to do, and
+// the proxy does not move to another port: the firewall would not let it through.
+func TestStartProxyPortInUse(t *testing.T) {
+	testEnv(t)
+	keepDumpable(t)
+	preparedVault(t, policyBody)
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { busy.Close() })
+	port := busy.Addr().(*net.TCPAddr).Port
+
+	term := passTerminal()
+	a, _, _ := newTestApp(term)
+	_, err = a.startProxy(term, policyAt(t, policyBody), port)
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("err = %v, want EADDRINUSE", err)
+	}
+	if msg := message(err); !strings.Contains(msg, "--port") {
+		t.Errorf("message = %q, want it to point at --port", msg)
+	}
+	if fileExists(mustRunFilePath(t)) {
+		t.Error("proxy.json left behind by a proxy that did not start")
+	}
+}
+
+func TestProxyPortFlag(t *testing.T) {
+	for _, port := range []string{"0", "80", "1023", "65536", "-1", "abc"} {
+		a, _, _ := newTestApp(&fakeTerminal{})
+		if err := runProxy(a, []string{"--port", port}); !errors.Is(err, ErrUsage) {
+			t.Errorf("--port %s: err = %v, want ErrUsage", port, err)
+		}
+	}
+}
+
+// A port in range is a flag proxy knows: what fails next is the policy that is
+// not there, and not the usage.
+func TestProxyPortFlagAcceptsAPortInRange(t *testing.T) {
+	testEnv(t)
+	missing := filepath.Join(t.TempDir(), "nope.yaml")
+	a, _, _ := newTestApp(&fakeTerminal{})
+	err := runProxy(a, []string{"--policy", missing, "--port", "47475"})
+	if err == nil || errors.Is(err, ErrUsage) {
+		t.Errorf("err = %v, want the error of the missing policy", err)
+	}
 }

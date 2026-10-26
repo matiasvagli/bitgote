@@ -174,6 +174,28 @@ func readCA(path string) ([]byte, error) {
 	return pem, nil
 }
 
+// checkProxyClosed fails with ErrProxyOpen if a proxy answers. It keeps its
+// own copy of the vault and of what to redact, so a change saved now would
+// not reach it: it would go on sending the old value and leave the new one
+// unredacted. Info left by a dead proxy doesn't count, and without a runtime
+// dir no proxy can run.
+func checkProxyClosed() error {
+	path, err := runFilePath()
+	if err != nil {
+		return nil
+	}
+	info, err := readProxyInfo(path)
+	switch {
+	case errors.Is(err, ErrNoProxy):
+		return nil
+	case err != nil:
+		return err
+	case info.alive():
+		return ErrProxyOpen
+	}
+	return nil
+}
+
 // alive says whether something accepts connections at addr.
 func (i proxyInfo) alive() bool {
 	c, err := net.DialTimeout("tcp", i.Addr, time.Second)

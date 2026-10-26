@@ -28,6 +28,11 @@ func runSecretRm(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before the passphrase, and again before saving: a proxy may have
+	// opened while the human typed.
+	if err := checkProxyClosed(); err != nil {
+		return err
+	}
 	err = a.withTerminal(func(t terminal) error {
 		v, err := unlock(t, path)
 		if err != nil {
@@ -45,6 +50,9 @@ func runSecretRm(a *app, args []string) error {
 			return ErrNotConfirmed
 		}
 		if err := v.Delete(ref); err != nil {
+			return err
+		}
+		if err := checkProxyClosed(); err != nil {
 			return err
 		}
 		if err := v.Save(); err != nil {

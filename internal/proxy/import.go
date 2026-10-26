@@ -59,6 +59,11 @@ func (s *Server) importConn(w http.ResponseWriter) {
 		s.deny(w, importHost, http.StatusInternalServerError, err)
 		return
 	}
+	if !s.track(conn) {
+		s.events.Record(Event{Kind: EventDenied, Host: importHost, Reason: ErrClosed.Error()})
+		return
+	}
+	defer s.untrack(conn)
 	tc, err := s.handshake(conn, brw.Reader, importHost, leaf)
 	if err != nil {
 		s.events.Record(Event{Kind: EventDenied, Host: importHost, Reason: err.Error()})
@@ -66,7 +71,7 @@ func (s *Server) importConn(w http.ResponseWriter) {
 		return
 	}
 	s.events.Record(Event{Kind: EventIntercept, Host: importHost})
-	serveTLS(tc, http.HandlerFunc(s.serveImport))
+	serveTLS(s.ctx, tc, http.HandlerFunc(s.serveImport))
 }
 
 // serveImport runs POST /import/<name> and answers with what happened to

@@ -20,6 +20,7 @@ var (
 	ErrECH             = errors.New("encrypted client hello is not allowed")
 	ErrSNIMismatch     = errors.New("tls server name does not match the connect host")
 	ErrHandshake       = errors.New("tls handshake with the client failed")
+	ErrClosed          = errors.New("proxy closed")
 
 	ErrNotApproved   = errors.New("secret use not approved")
 	ErrHostMismatch  = errors.New("request host does not match the connect host")
@@ -29,6 +30,8 @@ var (
 	ErrTooLarge      = errors.New("body larger than the proxy can check")
 	ErrCompressed    = errors.New("upstream response is compressed")
 	ErrUpstream      = errors.New("upstream request failed")
+	ErrUpstreamSlow  = errors.New("upstream did not answer in time")
+	ErrSlowBody      = errors.New("request body did not arrive in time")
 	ErrAuditDown     = errors.New("audit log is not working, secrets are not sent")
 
 	ErrImportRequest    = errors.New("import is post /import/<name> with an empty body")

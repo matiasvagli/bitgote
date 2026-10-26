@@ -7,13 +7,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
 
 // fakeApprover answers every kind of question with answers in order, then
-// with AnswerNo. With hold set, a host question waits for its ctx instead.
+// with AnswerNo. With hold set, a question waits for its ctx instead.
 type fakeApprover struct {
 	mu      sync.Mutex
 	answers []Answer
@@ -21,35 +22,66 @@ type fakeApprover struct {
 	prompts []SecretPrompt
 	hosts   []string
 	imports []ImportPrompt
-	hold    chan struct{} // closed when a held question is asked
+	hold    chan struct{} // closed when the first held question is asked
+	held    sync.Once
+	// late makes a held question answer yes without an error, like a human
+	// who answers just as the proxy closes.
+	late bool
+	// delay is how long each unheld answer takes, like a human reading.
+	delay time.Duration
 }
 
-func (f *fakeApprover) ApproveSecret(_ context.Context, p SecretPrompt) (Answer, error) {
+// wait holds the question until ctx is done, when hold is set, and returns
+// ctx's error with a yes the proxy must not take.
+func (f *fakeApprover) wait(ctx context.Context, yes Answer) (held bool, _ Answer, _ error) {
+	f.mu.Lock()
+	hold := f.hold
+	f.mu.Unlock()
+	if hold == nil {
+		return false, 0, nil
+	}
+	f.held.Do(func() { close(hold) })
+	<-ctx.Done()
+	if f.late {
+		return true, yes, nil
+	}
+	return true, yes, ctx.Err()
+}
+
+func (f *fakeApprover) ApproveSecret(ctx context.Context, p SecretPrompt) (Answer, error) {
+	f.mu.Lock()
+	f.prompts = append(f.prompts, p)
+	f.mu.Unlock()
+	if ok, ans, err := f.wait(ctx, AnswerSession); ok {
+		return ans, err
+	}
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.prompts = append(f.prompts, p)
 	return f.next()
 }
 
 func (f *fakeApprover) ApproveHost(ctx context.Context, host string) (Answer, error) {
 	f.mu.Lock()
 	f.hosts = append(f.hosts, host)
-	hold := f.hold
 	f.mu.Unlock()
-	if hold != nil {
-		close(hold)
-		<-ctx.Done()
-		return AnswerSession, ctx.Err()
+	if ok, ans, err := f.wait(ctx, AnswerSession); ok {
+		return ans, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.next()
 }
 
-func (f *fakeApprover) ApproveImport(_ context.Context, p ImportPrompt) (Answer, error) {
+func (f *fakeApprover) ApproveImport(ctx context.Context, p ImportPrompt) (Answer, error) {
+	f.mu.Lock()
+	f.imports = append(f.imports, p)
+	f.mu.Unlock()
+	if ok, ans, err := f.wait(ctx, AnswerOnce); ok {
+		return ans, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.imports = append(f.imports, p)
 	return f.next()
 }
 

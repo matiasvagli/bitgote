@@ -4,7 +4,7 @@
 
 BitGoTe controla los secretos, el tráfico saliente y (en el siguiente release) las acciones destructivas de agentes como Claude Code, Cursor, Codex o scripts con MCP, con aprobación humana en tu terminal. Es la capa de control entre el agente y el mundo real: red, secretos, bases de datos y archivos.
 
-> **Estado: en desarrollo.** Están hechos y testeados el dominio, la bóveda, el proxy y la CLI (`init`, `secret`, `policy`, `proxy`, `run`, `setup`), y el flujo completo se probó con `curl` contra un servidor TLS local. El aislamiento por usuario (fase 5b) se probó a mano con la red real. Faltan las pruebas de seguridad de punta a punta, la importación de variables (diseñada, ver abajo) y la prueba real rotando las variables de Sistema Zona en Railway y Vercel. Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
+> **Estado: en desarrollo.** Están hechos y testeados el dominio, la bóveda, el proxy y la CLI (`init`, `secret`, `policy`, `proxy`, `run`, `setup`), y el flujo completo se probó con `curl` contra un servidor TLS local. El aislamiento por usuario (fase 5b) se probó a mano con la red real. La importación de variables de Railway y Vercel (fase 6) está implementada y con tests, pero todavía no se probó contra los proveedores reales. Faltan las pruebas de seguridad de punta a punta y la prueba real rotando las variables de Sistema Zona. Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
 
 ## El problema
 
@@ -55,6 +55,12 @@ Agente ve:  201 {"key":"API_URL","value":"[BITGOTE:REDACTED]"}
 ```
 
 El valor de un secreto solo existe dentro del proceso `bitgote proxy`.
+
+**Con el proxy abierto no se escribe la bóveda.** El proxy carga la bóveda una vez, al desbloquearla, y arma la lista de valores a tapar en ese momento. Un `secret set`, `gen` o `rm` desde otra pestaña no le llegaría: el agente seguiría mandando el valor viejo y el nuevo no se taparía en las respuestas. Por eso esos tres comandos se niegan si hay un proxy andando, y la rotación es: cerrar el proxy, cambiar el secreto, abrirlo de nuevo. Se chequea antes de pedir la passphrase y otra vez antes de guardar, por si el proxy se abrió mientras escribías. Si la información del proxy está dañada, también se niegan; la que dejó un proxy muerto no cuenta. Queda una ventana de milisegundos (un proxy que lee la bóveda justo antes de que se guarde y anota su dirección justo después) que pide abrir las dos cosas a la vez en dos pestañas. `policy approve` no se frena: una política vieja en el proxy no filtra nada, la nueva se toma al reabrirlo.
+
+**Cerrar el proxy corta lo que está en curso.** El servidor HTTP de Go, al cerrarse, no toca las conexiones que el proxy le tomó (túneles, interceptadas, importaciones) ni las preguntas que esperan en la terminal: un proxy cerrado seguiría pasando tráfico por los túneles abiertos y una pregunta vieja todavía podría contestarse con un sí. Por eso el proxy lleva la cuenta de esas conexiones y las cierra al terminar, retira las preguntas pendientes y rechaza todo pedido que llegue después. Un sí que llega mientras cierra cuenta como no. Antes de cerrar la auditoría espera, hasta 5 segundos, a que esos pedidos terminen: así cada pregunta retirada queda grabada como un no.
+
+**Los tiempos del agente y del servidor se cuentan aparte de los del humano.** Un agente que promete un cuerpo y no lo manda, o un servidor que no termina de contestar, dejaban colgado el pedido sin límite. Ahora el cuerpo del pedido tiene que llegar en 30 segundos, y se lee entero antes de preguntar nada (si no llega, 408 y no se pregunta). El servidor tiene 2 minutos para la respuesta completa, encabezados y cuerpo (si no, 504, sin nada de la respuesta a medias). Ninguno de los dos corre mientras se espera tu sí: el del cuerpo termina antes de preguntar y el del servidor arranca después. Un límite que no es nuestro: en el primer pedido de cada conexión, la conexión al servidor ya está abierta desde antes de preguntarte, y si tardás más de lo que ese servidor aguanta una conexión quieta (suele ser un minuto), el pedido falla con 502 después de tu sí. El valor no sale; el agente reintenta. Las importaciones ya tenían su propio tope de 60 segundos. Los túneles (hosts sin secretos) no se tocan: ahí el proxy no lee el tráfico. El costo: una API interceptada que tarde más de 2 minutos en contestar, o que mande la respuesta de a poco (streaming), se corta.
 
 ## La política
 
@@ -225,8 +231,8 @@ Ordenado por las fases de [`docs/plan-mvp.md`](docs/plan-mvp.md).
 | Fase | Qué | Pilar |
 |---|---|---|
 | 5b | Aislamiento por usuario (`bitgote-agent`, nftables, `bitgote setup`): hecho, con tests y prueba de red a mano | 4 |
-| 6 | Pruebas de seguridad de punta a punta, prueba real (la importación de variables ya está, con tests) | Rotar las variables de Sistema Zona en Railway y Vercel |
-| 7 | `docs/threat-model.md`, licencia, demo grabada, landing | Repo y landing el mismo día |
+| 6 | Pruebas de seguridad de punta a punta y prueba real: rotar las variables de Sistema Zona en Railway y Vercel (la importación ya está, con tests) | 1 |
+| 7 | `docs/threat-model.md`, licencia, demo grabada, landing (repo y landing el mismo día) | — |
 
 ## Siguiente release
 

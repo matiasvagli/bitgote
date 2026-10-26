@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/secret"
@@ -24,7 +26,12 @@ type interceptor struct {
 }
 
 func (i *interceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	out, err := i.s.outgoing(r, i.host)
+	body, err := i.s.readBody(w, r)
+	if err != nil {
+		i.s.fail(w, i.host, err)
+		return
+	}
+	out, err := i.s.outgoing(r, i.host, body)
 	if err != nil {
 		i.s.fail(w, i.host, err)
 		return
@@ -42,6 +49,32 @@ func (e *statusError) Error() string { return e.err.Error() }
 func (e *statusError) Unwrap() error { return e.err }
 
 func withStatus(code int, err error) error { return &statusError{code: code, err: err} }
+
+// readBody reads r's body, which has to arrive within s.bodyTimeout. The
+// limit is lifted before anything is asked: the human's time doesn't count.
+// Without a body the server is already reading the connection, to notice a
+// client gone; left on, the limit would end that read and cancel the
+// request.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(s.bodyTimeout)); err != nil {
+		return nil, withStatus(http.StatusInternalServerError, fmt.Errorf("read request body: %w", err))
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(s.maxBody)+1))
+	var ne net.Error
+	switch {
+	case errors.As(err, &ne) && ne.Timeout():
+		return nil, withStatus(http.StatusRequestTimeout, ErrSlowBody)
+	case err != nil:
+		return nil, withStatus(http.StatusBadRequest, fmt.Errorf("read request body: %w", err))
+	case len(body) > s.maxBody:
+		return nil, withStatus(http.StatusRequestEntityTooLarge, ErrTooLarge)
+	}
+	if err := rc.SetReadDeadline(time.Time{}); err != nil {
+		return nil, withStatus(http.StatusInternalServerError, fmt.Errorf("read request body: %w", err))
+	}
+	return body, nil
+}
 
 // fail records the rejection and answers it, closing the connection. The
 // reason goes through the redactor in case an error ever quotes a value.
@@ -62,10 +95,10 @@ type use struct {
 	in  policy.Location
 }
 
-// outgoing checks r and builds the request for host, with the values in
-// place of their references. Nothing is asked before the whole request is
+// outgoing checks r, whose body is body, and builds the request for host,
+// with the values in place of their references. Nothing is asked before the whole request is
 // known to be allowed and the values fit where they go.
-func (s *Server) outgoing(r *http.Request, host string) (*http.Request, error) {
+func (s *Server) outgoing(r *http.Request, host string, body []byte) (*http.Request, error) {
 	if !strings.HasPrefix(r.RequestURI, "/") {
 		return nil, withStatus(http.StatusBadRequest, ErrRequestTarget)
 	}
@@ -83,13 +116,6 @@ func (s *Server) outgoing(r *http.Request, host string) (*http.Request, error) {
 	dropHop(hdr)
 	hdr.Del("Expect")
 	hdr.Del("Content-Length")
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(s.maxBody)+1))
-	switch {
-	case err != nil:
-		return nil, withStatus(http.StatusBadRequest, fmt.Errorf("read request body: %w", err))
-	case len(body) > s.maxBody:
-		return nil, withStatus(http.StatusRequestEntityTooLarge, ErrTooLarge)
-	}
 	uses, refs, err := findUses(hdr, body)
 	if err != nil {
 		return nil, err

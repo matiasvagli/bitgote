@@ -39,6 +39,11 @@ func runSecretGen(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before the passphrase, and again before saving: a proxy may have
+	// opened while the human typed.
+	if err := checkProxyClosed(); err != nil {
+		return err
+	}
 	err = a.withTerminal(func(t terminal) error {
 		v, err := unlock(t, path)
 		if err != nil {
@@ -69,6 +74,9 @@ func runSecretGen(a *app, args []string) error {
 		}
 		if err := v.Put(s); err != nil {
 			return fmt.Errorf("store %s: %w", ref, err)
+		}
+		if err := checkProxyClosed(); err != nil {
+			return err
 		}
 		if err := v.Save(); err != nil {
 			return fmt.Errorf("save vault: %w", err)

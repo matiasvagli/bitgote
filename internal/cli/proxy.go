@@ -172,7 +172,9 @@ func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun,
 
 	// Its errors would land on the tab where approvals are answered.
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, ErrorLog: stdlog.New(io.Discard, "", 0)}
-	run.cleanups = append(run.cleanups, func() { hs.Close() })
+	// hs.Close doesn't reach the connections taken over, nor the questions
+	// waiting for the human: srv.Close does.
+	run.cleanups = append(run.cleanups, func() { hs.Close(); srv.Close() })
 	go func() {
 		if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			run.fail(fmt.Errorf("serve: %w", err))

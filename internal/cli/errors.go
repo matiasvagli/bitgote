@@ -12,6 +12,7 @@ var (
 
 	ErrNoProxy        = errors.New("no proxy is running")
 	ErrProxyRunning   = errors.New("a proxy is already running")
+	ErrProxyOpen      = errors.New("a proxy has the vault open")
 	ErrBadRunFile     = errors.New("proxy info is not valid")
 	ErrInsecureRunDir = errors.New("proxy info has insecure ownership or permissions")
 	ErrNoSystemRoots  = errors.New("no system CA bundle found")

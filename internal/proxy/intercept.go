@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 const (
 	headerTimeout = 30 * time.Second
+	bodyTimeout   = 30 * time.Second
 	idleTimeout   = 2 * time.Minute
 )
 
@@ -27,6 +29,7 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 	if !ok {
 		return
 	}
+	defer s.untrack(conn)
 	tc, err := s.handshake(conn, brw.Reader, host, leaf)
 	if err != nil {
 		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: err.Error()})
@@ -37,14 +40,15 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 	s.events.Record(Event{Kind: EventIntercept, Host: host})
 	u := s.newUpstream(host, up, true)
 	defer u.close()
-	serveTLS(tc, &interceptor{s: s, host: host, up: u})
+	serveTLS(s.ctx, tc, &interceptor{s: s, host: host, up: u})
 }
 
 // serveTLS serves the requests of one client connection, HTTP/1 only, and
-// returns when it closes.
-func serveTLS(tc net.Conn, h http.Handler) {
+// returns when it closes. The requests' contexts derive from ctx.
+func serveTLS(ctx context.Context, tc net.Conn, h http.Handler) {
 	srv := &http.Server{
 		Handler:           h,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: headerTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          log.New(io.Discard, "", 0),

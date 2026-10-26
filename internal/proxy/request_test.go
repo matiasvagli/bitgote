@@ -175,7 +175,11 @@ func TestOutgoingWipesBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadRequest: %v", err)
 	}
-	out, err := h.srv.outgoing(r, "api.secret.com")
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	out, err := h.srv.outgoing(r, "api.secret.com", body)
 	if err != nil {
 		t.Fatalf("outgoing: %v", err)
 	}

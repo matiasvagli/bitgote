@@ -104,6 +104,15 @@ func (a *approvals) record(e Event, ans Answer, err error) {
 	a.events.Record(e)
 }
 
+// late turns an answer that arrived after ctx was done into an error: the
+// request it was for is gone, or the proxy is closing.
+func late(ctx context.Context, err error) error {
+	if err == nil {
+		return ctx.Err()
+	}
+	return err
+}
+
 // notApproved wraps sentinel with what was asked about and why it failed.
 func notApproved(sentinel error, what string, err error) error {
 	if err != nil {
@@ -121,6 +130,7 @@ func (a *approvals) approve(ctx context.Context, p SecretPrompt, how policy.Appr
 		return nil
 	}
 	ans, err := a.ask.ApproveSecret(ctx, p)
+	err = late(ctx, err)
 	ans = decide(ans, err, p.Always)
 	a.record(Event{Host: p.Host, Ref: p.Ref.String(), Method: p.Method, Path: p.Path}, ans, err)
 	switch ans {
@@ -151,6 +161,7 @@ func (a *approvals) approveHost(ctx context.Context, host string) error {
 		return nil
 	}
 	ans, err := a.ask.ApproveHost(ctx, host)
+	err = late(ctx, err)
 	ans = decide(ans, err, false)
 	a.record(Event{Host: host}, ans, err)
 	switch ans {
@@ -169,6 +180,7 @@ func (a *approvals) approveHost(ctx context.Context, host string) error {
 // every time: a session answer counts as once.
 func (a *approvals) approveImport(ctx context.Context, p ImportPrompt) error {
 	ans, err := a.ask.ApproveImport(ctx, p)
+	err = late(ctx, err)
 	ans = decide(ans, err, true)
 	a.record(Event{Host: p.Host, Path: importPath + p.Import.Name, Ref: p.Import.Token.String()}, ans, err)
 	if ans == AnswerOnce {

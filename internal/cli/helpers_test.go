@@ -32,7 +32,11 @@ type fakeTerminal struct {
 	hidden   [][]byte
 	confirms []bool
 	choices  []tty.Choice
-	err      error // returned by every question when set
+	err      error  // returned by every question when set
+	onAsk    func() // runs as each question is asked, when set
+	// hold, when set, is closed by the first Approve, which then waits for
+	// its ctx and takes a moment to answer, like a terminal restoring its mode.
+	hold chan struct{}
 
 	asked  []string
 	given  [][]byte // what ReadHidden handed out, to check it was wiped
@@ -47,6 +51,9 @@ func (f *fakeTerminal) Print(text string) error {
 
 func (f *fakeTerminal) ReadHidden(prompt string, limit int) ([]byte, error) {
 	f.asked = append(f.asked, prompt)
+	if f.onAsk != nil {
+		f.onAsk()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -64,6 +71,9 @@ func (f *fakeTerminal) ReadHidden(prompt string, limit int) ([]byte, error) {
 
 func (f *fakeTerminal) Confirm(question string) (bool, error) {
 	f.asked = append(f.asked, question)
+	if f.onAsk != nil {
+		f.onAsk()
+	}
 	if f.err != nil {
 		return false, f.err
 	}
@@ -79,6 +89,13 @@ func (f *fakeTerminal) Approve(ctx context.Context, question string) (tty.Choice
 	f.asked = append(f.asked, question)
 	if f.err != nil {
 		return tty.ChoiceNo, f.err
+	}
+	if f.hold != nil {
+		close(f.hold)
+		f.hold = nil
+		<-ctx.Done()
+		time.Sleep(100 * time.Millisecond)
+		return tty.ChoiceSession, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return tty.ChoiceNo, err

@@ -3,6 +3,8 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -207,6 +209,106 @@ func TestStartProxy(t *testing.T) {
 	nothingLeft(t)
 	if info.alive() {
 		t.Error("the proxy still answers after close")
+	}
+}
+
+// Closing the proxy closes the connections it took over too: the HTTP
+// server's Close doesn't reach them.
+func TestProxyCloseClosesTakenConnections(t *testing.T) {
+	testEnv(t)
+	keepDumpable(t)
+	preparedVault(t, policyBody)
+	term := passTerminal()
+	a, _, _ := newTestApp(term)
+	pr, err := a.startProxy(term, policyAt(t, policyBody), 0)
+	if err != nil {
+		t.Fatalf("startProxy: %v", err)
+	}
+	t.Cleanup(pr.close)
+	path, _ := runFilePath()
+	info, err := readProxyInfo(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := readCA(info.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The import host is answered by the proxy itself: nothing is dialed.
+	c, err := net.DialTimeout("tcp", pr.addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	auth := base64.StdEncoding.EncodeToString([]byte("bitgote:" + info.Token))
+	if _, err := io.WriteString(c, "CONNECT bitgote.invalid:443 HTTP/1.1\r\nHost: bitgote.invalid:443\r\n"+
+		"Proxy-Authorization: Basic "+auth+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("connect = %v, %v", resp, err)
+	}
+	if br.Buffered() != 0 {
+		t.Fatal("bytes after the CONNECT answer")
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	tc := tls.Client(c, &tls.Config{ServerName: "bitgote.invalid", RootCAs: roots, NextProtos: []string{"http/1.1"}})
+	if err := tc.Handshake(); err != nil {
+		t.Fatalf("handshake: %v", err)
+	}
+
+	pr.close()
+	_ = tc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := tc.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the taken connection is still open after close")
+	}
+}
+
+// A question still waiting when the proxy closes is withdrawn, and the
+// audit log gets its no before it closes.
+func TestProxyCloseRecordsWithdrawnQuestion(t *testing.T) {
+	body := strings.Replace(policyBody, "default: deny", "default: ask", 1)
+	testEnv(t)
+	keepDumpable(t)
+	preparedVault(t, body)
+	term := passTerminal()
+	term.hold = make(chan struct{})
+	held := term.hold
+	a, _, _ := newTestApp(term)
+	pr, err := a.startProxy(term, policyAt(t, body), 0)
+	if err != nil {
+		t.Fatalf("startProxy: %v", err)
+	}
+	t.Cleanup(pr.close)
+	path, _ := runFilePath()
+	info, err := readProxyInfo(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.DialTimeout("tcp", pr.addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	auth := base64.StdEncoding.EncodeToString([]byte("bitgote:" + info.Token))
+	if _, err := io.WriteString(c, "CONNECT ask.example.net:443 HTTP/1.1\r\nHost: ask.example.net:443\r\n"+
+		"Proxy-Authorization: Basic "+auth+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the human was never asked")
+	}
+
+	pr.close()
+	log := readAudit(t)
+	if !strings.Contains(log, `"kind":"approval"`) || !strings.Contains(log, "no: context canceled") {
+		t.Errorf("the withdrawn question is not in the audit log:\n%s", log)
 	}
 }
 

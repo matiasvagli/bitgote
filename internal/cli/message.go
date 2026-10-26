@@ -40,6 +40,7 @@ var messages = []struct {
 	{ErrNoRuntimeDir, "no hay un directorio de ejecución privado (XDG_RUNTIME_DIR); iniciá sesión de nuevo o definilo"},
 	{ErrNoProxy, "no hay un proxy andando; abrilo en otra pestaña con bitgote proxy"},
 	{ErrProxyRunning, "ya hay un proxy andando; cerralo antes de abrir otro"},
+	{ErrProxyOpen, "el proxy está andando y no vería este cambio: seguiría mandando el valor viejo y no taparía el nuevo. Cerralo, volvé a correr el comando y abrilo de nuevo"},
 	{ErrBadRunFile, "los datos del proxy no son válidos; cerrá el proxy y abrilo de nuevo"},
 	{ErrInsecureRunDir, "los datos del proxy o su carpeta tienen permisos inseguros"},
 	{ErrNoSystemRoots, "no encontré los certificados raíz del sistema"},

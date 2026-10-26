@@ -48,6 +48,7 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string, lis
 	if !ok {
 		return
 	}
+	defer s.untrack(conn)
 	hello, err := s.readHello(conn, brw.Reader, host)
 	if err != nil {
 		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: err.Error()})
@@ -65,7 +66,8 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string, lis
 }
 
 // open connects to host and takes over the client's connection, which
-// hasn't been answered yet. On failure it answers the CONNECT itself.
+// hasn't been answered yet, tracked until the caller untracks it. On
+// failure it answers the CONNECT itself, or closes it if the proxy closed.
 func (s *Server) open(w http.ResponseWriter, r *http.Request, host string, listed bool) (up, conn net.Conn, brw *bufio.ReadWriter, ok bool) {
 	up, err := s.dial.DialContext(r.Context(), host, listed)
 	if err != nil {
@@ -80,6 +82,11 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, host string, liste
 	if err != nil {
 		up.Close()
 		s.deny(w, host, http.StatusInternalServerError, err)
+		return nil, nil, nil, false
+	}
+	if !s.track(conn) {
+		up.Close()
+		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: ErrClosed.Error()})
 		return nil, nil, nil, false
 	}
 	return up, conn, brw, true

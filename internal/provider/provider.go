@@ -40,6 +40,9 @@ const (
 	// Unreadable entries are ones the provider does not give out, such as
 	// Vercel's sensitive variables. They carry no value.
 	Unreadable
+	// System entries are the provider's own variables, not secrets: they
+	// are listed but neither stored nor redacted. They carry no value.
+	System
 )
 
 func (s State) String() string {
@@ -50,6 +53,8 @@ func (s State) String() string {
 		return "short"
 	case Unreadable:
 		return "unreadable"
+	case System:
+		return "system"
 	}
 	return "State(" + strconv.Itoa(int(s)) + ")"
 }
@@ -110,6 +115,9 @@ func names(entries []Entry, rename map[string]string) ([]Entry, error) {
 	final := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		if to, ok := rename[e.Name]; ok {
+			if e.State == System {
+				return nil, fmt.Errorf("%w: rename %s: a system variable", ErrBadName, quote(e.Name))
+			}
 			if err := secret.ValidateName(to); err != nil {
 				return nil, fmt.Errorf("%w: rename %s: %w", ErrBadName, quote(e.Name), err)
 			}

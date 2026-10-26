@@ -189,3 +189,29 @@ func TestImportAuditFailsWhileStoring(t *testing.T) {
 		t.Fatalf("status = %d, body %q", code, body)
 	}
 }
+
+func TestImportUnknownState(t *testing.T) {
+	// A state store doesn't know is refused, not reported as stored.
+	h := newImportHarness(t)
+	imp, ok := h.srv.policy.Import("rw")
+	if !ok {
+		t.Fatal("rw not in the policy")
+	}
+	v, err := secret.NewValue([]byte("fake-odd-value-123"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.vault)
+	_, err = h.srv.store(imp, railwayHost, []provider.Entry{{Name: "ODD", State: provider.State(99), Value: v}})
+	if !errors.Is(err, ErrImportFailed) {
+		t.Fatalf("err = %v, want %v", err, ErrImportFailed)
+	}
+	if len(h.vault) != before {
+		t.Error("an entry of unknown state was stored")
+	}
+	for _, e := range h.events.got() {
+		if e.Kind == EventImport {
+			t.Errorf("import event %+v", e)
+		}
+	}
+}

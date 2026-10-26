@@ -61,6 +61,9 @@ const (
 
 var importedValues = []string{dbValue, keyValue, webValue}
 
+// systemValue is Railway's own: listed, but neither stored nor redacted.
+const systemValue = "sistemazona-production"
+
 var (
 	dbRef  = secret.Ref{Project: "demo", Env: "prod-api", Name: "DATABASE_URL"}
 	keyRef = secret.Ref{Project: "demo", Env: "prod-api", Name: "SECRET_KEY"}
@@ -71,13 +74,13 @@ func providers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Host {
 	case railwayHost:
-		_, _ = io.WriteString(w, `{"data":{"variables":{"DATABASE_URL":"`+dbValue+`","SECRET_KEY":"`+keyValue+`","DEBUG":"1"}}}`)
+		_, _ = io.WriteString(w, `{"data":{"variables":{"DATABASE_URL":"`+dbValue+`","SECRET_KEY":"`+keyValue+`","DEBUG":"1","RAILWAY_ENVIRONMENT_NAME":"`+systemValue+`"}}}`)
 	case vercelHost:
 		_, _ = io.WriteString(w, `{"envs":[
 			{"key":"AUTH_SECRET","value":"`+webValue+`","type":"encrypted","decrypted":true,"target":["production"]},
 			{"key":"MP_TOKEN","type":"sensitive","target":["production"]}]}`)
 	default:
-		_, _ = io.WriteString(w, "hola "+dbValue+" "+keyValue)
+		_, _ = io.WriteString(w, "hola "+dbValue+" "+keyValue+" "+systemValue)
 	}
 }
 
@@ -117,7 +120,12 @@ func checkNoImported(t *testing.T, what, s string) {
 func checkEventsClean(t *testing.T, h *harness) {
 	t.Helper()
 	for _, e := range h.events.got() {
-		checkNoImported(t, "event", e.Host+e.Reason+e.Method+e.Path+e.Ref)
+		s := e.Host + e.Reason + e.Method + e.Path + e.Ref
+		checkNoImported(t, "event", s)
+		// Not a secret, but the value is dropped: nothing carries it.
+		if strings.Contains(s, systemValue) {
+			t.Errorf("event has a system value: %q", s)
+		}
 	}
 }
 
@@ -130,11 +138,15 @@ func TestImportRailway(t *testing.T) {
 		t.Fatalf("status = %d, body %q", code, body)
 	}
 	checkNoImported(t, "reply", body)
+	if strings.Contains(body, systemValue) {
+		t.Errorf("reply has a system value: %q", body)
+	}
 	var got importReply
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("reply is not json: %v", err)
 	}
-	want := []string{"demo/prod-api/DATABASE_URL new", "demo/prod-api/DEBUG short", "demo/prod-api/SECRET_KEY kept"}
+	want := []string{"demo/prod-api/DATABASE_URL new", "demo/prod-api/DEBUG short",
+		"demo/prod-api/RAILWAY_ENVIRONMENT_NAME system", "demo/prod-api/SECRET_KEY kept"}
 	var refs []string
 	for _, r := range got.Refs {
 		refs = append(refs, r.Ref+" "+r.Status)
@@ -152,6 +164,9 @@ func TestImportRailway(t *testing.T) {
 	}
 	if _, ok := h.vault[secret.Ref{Project: "demo", Env: "prod-api", Name: "DEBUG"}]; ok {
 		t.Error("a short value was stored")
+	}
+	if _, ok := h.vault[secret.Ref{Project: "demo", Env: "prod-api", Name: "RAILWAY_ENVIRONMENT_NAME"}]; ok {
+		t.Error("a system variable was stored")
 	}
 
 	// The provider got the fixed request, with the token in its header.
@@ -187,6 +202,9 @@ func TestImportRailway(t *testing.T) {
 	checkNoImported(t, "later response", reply)
 	if strings.Count(reply, secret.Placeholder) != 2 {
 		t.Errorf("later response = %q, want both values redacted", reply)
+	}
+	if !strings.Contains(reply, systemValue) {
+		t.Errorf("later response = %q, a system value was redacted", reply)
 	}
 
 	checkEventsClean(t, h)

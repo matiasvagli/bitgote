@@ -32,6 +32,7 @@ const (
 	importKept       = "kept"       // the vault already had it; not overwritten
 	importShort      = "short"      // too short to be a secret: not stored
 	importUnreadable = "unreadable" // the provider doesn't give it out
+	importSystem     = "system"     // the provider's own: not stored
 )
 
 type importReply struct {
@@ -178,8 +179,13 @@ func (s *Server) store(imp policy.Import, host string, entries []provider.Entry)
 		}
 	}()
 	for _, e := range entries {
-		if e.State != provider.Readable {
+		switch e.State {
+		case provider.Short, provider.Unreadable, provider.System:
 			continue
+		case provider.Readable:
+		default:
+			return importReply{}, withStatus(http.StatusInternalServerError,
+				fmt.Errorf("%w: %s: %s: %v", ErrImportFailed, imp.Name, e.Name, e.State))
 		}
 		sec, err := secret.New(imp.Ref(e.Name), e.Value, secret.OriginImported, now)
 		if err != nil {
@@ -214,10 +220,15 @@ func (s *Server) store(imp policy.Import, host string, entries []provider.Entry)
 			status = importShort
 		case e.State == provider.Unreadable:
 			status = importUnreadable
-		case slices.Contains(kept, ref):
+		case e.State == provider.System:
+			status = importSystem
+		case e.State == provider.Readable && slices.Contains(kept, ref):
 			status = importKept
-		default:
+		case e.State == provider.Readable:
 			status = importNew
+		default:
+			return importReply{}, withStatus(http.StatusInternalServerError,
+				fmt.Errorf("%w: %s: %s: %v", ErrImportFailed, imp.Name, e.Name, e.State))
 		}
 		s.events.Record(Event{Kind: EventImport, Host: host, Path: importPath + imp.Name, Ref: ref.String(), Reason: status})
 		reply.Refs = append(reply.Refs, importRef{Ref: ref.String(), Status: status})

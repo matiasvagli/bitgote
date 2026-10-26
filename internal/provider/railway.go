@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
+	"strings"
 )
 
 const (
@@ -28,22 +28,13 @@ type Railway struct {
 	Service     string
 }
 
-// railwaySystem are the variables Railway sets itself, from its docs. They
-// are not secrets, and redacting them would hide words like the project's
-// name everywhere, or refuse the import when a name holds one. Exact names
-// only: any other RAILWAY_ one is imported like the rest.
-var railwaySystem = []string{
-	"RAILWAY_PUBLIC_DOMAIN", "RAILWAY_PRIVATE_DOMAIN",
-	"RAILWAY_TCP_PROXY_DOMAIN", "RAILWAY_TCP_PROXY_PORT", "RAILWAY_TCP_APPLICATION_PORT",
-	"RAILWAY_PROJECT_NAME", "RAILWAY_PROJECT_ID",
-	"RAILWAY_ENVIRONMENT_NAME", "RAILWAY_ENVIRONMENT_ID",
-	"RAILWAY_SERVICE_NAME", "RAILWAY_SERVICE_ID",
-	"RAILWAY_REPLICA_ID", "RAILWAY_REPLICA_REGION",
-	"RAILWAY_DEPLOYMENT_ID", "RAILWAY_SNAPSHOT_ID",
-	"RAILWAY_VOLUME_NAME", "RAILWAY_VOLUME_MOUNT_PATH",
-	"RAILWAY_GIT_COMMIT_SHA", "RAILWAY_GIT_AUTHOR", "RAILWAY_GIT_BRANCH",
-	"RAILWAY_GIT_REPO_NAME", "RAILWAY_GIT_REPO_OWNER", "RAILWAY_GIT_COMMIT_MESSAGE",
-}
+// railwaySystem is the prefix of the variables Railway sets itself:
+// domains, IDs, git data. They are not secrets, and redacting them would
+// hide words like the project's name everywhere, or refuse the import when
+// a name holds one. A prefix, not a list, so a new one needs no change. The
+// price: a variable created by hand in Railway as RAILWAY_API_TOKEN would be
+// taken as Railway's, neither stored nor redacted.
+const railwaySystem = "RAILWAY_"
 
 func (Railway) Host() string { return railwayHost }
 
@@ -87,9 +78,12 @@ func (s Railway) fetch(ctx context.Context, do Doer) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(entries, func(e Entry) bool {
-		return slices.Contains(railwaySystem, e.Name)
-	}), nil
+	for i, e := range entries {
+		if strings.HasPrefix(e.Name, railwaySystem) {
+			entries[i] = Entry{Name: e.Name, State: System}
+		}
+	}
+	return entries, nil
 }
 
 // stringMap reads a JSON object of strings. Unlike a Go map it finds a

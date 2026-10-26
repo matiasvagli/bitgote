@@ -73,52 +73,41 @@ func TestRailwayParse(t *testing.T) {
 		{"DATABASE_URL", Readable, "postgresql://zona:fake-db-pass-1@postgres.railway.internal:5432/railway"},
 		{"DEBUG", Short, ""},
 		{"EMPTY_ONE", Short, ""},
+		{"RAILWAY_ENVIRONMENT_NAME", System, ""},
 		{"SECRET_KEY", Readable, "fake-django-secret-key-0123456789"},
 	})
 }
 
 func TestRailwaySystemVariables(t *testing.T) {
-	// Railway's own variables are not secrets: they are dropped, not
-	// redacted. Only the listed names: any other RAILWAY_ one is kept.
+	// Every RAILWAY_ variable is Railway's own: listed as system, without
+	// its value, so nothing stores or redacts it. Any other name, even one
+	// that only contains RAILWAY_, is imported.
 	body := `{"data":{"variables":{
-		"RAILWAY_PROJECT_NAME":"sistemazona","RAILWAY_ENVIRONMENT_NAME":"production",
-		"RAILWAY_PUBLIC_DOMAIN":"api.sistemazona.example","RAILWAY_GIT_COMMIT_SHA":"0123456789abcdef",
-		"RAILWAY_SERVICE_ID":"5d2e0000-fake","RAILWAY_DEPLOYMENT_OVERLAP_SECONDS":"30",
-		"RAILWAY_API_TOKEN":"fake-railway-token-1","SECRET_KEY":"fake-django-secret-key-0123456789"}}}`
+		"RAILWAY_PROJECT_NAME":"sistemazona","RAILWAY_ENVIRONMENT":"production",
+		"RAILWAY_SERVICE_API_URL":"api.sistemazona.example","RAILWAY_SOMETHING_NEW":"fake-unknown-value",
+		"MY_RAILWAY_TOKEN":"fake-railway-token-1","railway_lower":"fake-lowercase-value",
+		"SECRET_KEY":"fake-django-secret-key-0123456789"}}}`
 	d := &fakeDoer{replies: []reply{okJSON(body)}}
 	got, err := Fetch(context.Background(), railwaySrc, d.do, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkEntries(t, got, []want{
-		{"RAILWAY_API_TOKEN", Readable, "fake-railway-token-1"},
-		{"RAILWAY_DEPLOYMENT_OVERLAP_SECONDS", Short, ""},
+		{"MY_RAILWAY_TOKEN", Readable, "fake-railway-token-1"},
+		{"RAILWAY_ENVIRONMENT", System, ""},
+		{"RAILWAY_PROJECT_NAME", System, ""},
+		{"RAILWAY_SERVICE_API_URL", System, ""},
+		{"RAILWAY_SOMETHING_NEW", System, ""},
 		{"SECRET_KEY", Readable, "fake-django-secret-key-0123456789"},
+		{"railway_lower", Readable, "fake-lowercase-value"},
 	})
 
-	// A rename of a dropped variable renames nothing: it fails like any
-	// name that didn't come.
+	// A rename of a system variable would store nothing: the human would
+	// read a rename that doesn't happen.
 	d = &fakeDoer{replies: []reply{okJSON(body)}}
 	_, err = Fetch(context.Background(), railwaySrc, d.do, map[string]string{"RAILWAY_PROJECT_NAME": "PROJECT"})
 	if !errors.Is(err, ErrBadName) {
 		t.Fatalf("rename of a system variable: err = %v, want %v", err, ErrBadName)
-	}
-}
-
-func TestRailwaySystemListDropped(t *testing.T) {
-	// Every name on the list is dropped, not just the ones above.
-	for _, name := range railwaySystem {
-		t.Run(name, func(t *testing.T) {
-			body := `{"data":{"variables":{"` + name + `":"fake-system-value"}}}`
-			d := &fakeDoer{replies: []reply{okJSON(body)}}
-			got, err := Fetch(context.Background(), railwaySrc, d.do, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(got) != 0 {
-				t.Errorf("got %d entries, want none", len(got))
-			}
-		})
 	}
 }
 

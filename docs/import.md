@@ -34,7 +34,7 @@ Además, todo lo importado entra en la redacción: si después una respuesta tra
      {"ref":"sistemazona/prod-api/DATABASE_URL","status":"new"},
      {"ref":"sistemazona/prod-api/DEBUG","status":"short"},
      {"ref":"sistemazona/prod-api/SECRET_KEY","status":"kept"},
-     {"ref":"sistemazona/prod-api/MP_TOKEN","status":"unreadable"}]}
+     {"ref":"sistemazona/prod-api/RAILWAY_ENVIRONMENT_NAME","status":"system"}]}
 ```
 
 | Status | Qué pasó |
@@ -43,6 +43,7 @@ Además, todo lo importado entra en la redacción: si después una respuesta tra
 | `kept` | La bóveda ya la tenía: no se tocó. El valor del proveedor igual se tapa |
 | `short` | Menos de 8 bytes (vacía incluida): no es un secreto. No se guarda ni se tapa |
 | `unreadable` | El proveedor no la entrega (Vercel `sensitive`). No se guarda; igual se rota |
+| `system` | Del proveedor, no un secreto (Railway `RAILWAY_*`). No se guarda ni se tapa |
 
 Después, la rotación:
 
@@ -100,7 +101,7 @@ query($projectId: String!, $environmentId: String!, $serviceId: String) {
 ```
 
 - Respuesta: `{"data":{"variables":{"NOMBRE":"valor",…}}}`. Se lee con un tipo fijo; `errors` presente (aunque sea `null`), `data` nulo o un valor que no sea string → error.
-- Las variables que pone Railway (`RAILWAY_PROJECT_NAME`, `RAILWAY_ENVIRONMENT_NAME`, dominios, IDs, `RAILWAY_GIT_*`; la lista exacta está en `railway.go`) se ignoran: no son secretos. Solo por nombre exacto: otra `RAILWAY_*` se importa como las demás. Un `rename` de una ignorada es error, como el de un nombre que no vino.
+- Todo nombre que empieza con `RAILWAY_` (en mayúsculas) es de Railway: dominios, IDs, `RAILWAY_GIT_*`, etc. Sale como `system`, sin valor: no se guarda ni se tapa. Es por prefijo para no mantener una lista. El precio: una variable que uno crea a mano **en Railway** con nombre `RAILWAY_…` (por ejemplo `RAILWAY_API_TOKEN`) volvería como `system`, sin guardarse ni taparse; en Railway no se crean variables con ese prefijo. En la bóveda no hay restricción: `sistemazona/prod/RAILWAY_TOKEN` está bien. Un `rename` de una de estas es error.
 - Sin `unrendered`: se importa el valor resuelto (`${{Postgres.DATABASE_URL}}` ya expandido), que es el que hay que tapar.
 - El agente nunca escribe esta query: en GraphQL, con alias o anidando, podría darle a la respuesta la forma que quiera.
 

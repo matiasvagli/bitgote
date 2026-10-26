@@ -16,4 +16,7 @@ var (
 	ErrInsecureRunDir = errors.New("proxy info has insecure ownership or permissions")
 	ErrNoSystemRoots  = errors.New("no system CA bundle found")
 	ErrAuditFailed    = errors.New("audit log stopped working")
+
+	ErrFirewallOpen      = errors.New("the agent reached a port that is not the proxy")
+	ErrFirewallUnchecked = errors.New("the firewall could not be checked as the agent")
 )

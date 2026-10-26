@@ -113,7 +113,7 @@ Qué deja armado:
 - **sudo.** Podés lanzar comandos como `bitgote-agent` y nada más. El archivo se valida con `visudo -cf` antes de instalarse.
 - **Entorno.** `run` le pasa una lista cerrada: la terminal, el idioma, el proxy con su token y la CA pública. Ni tus tokens ni `SSH_AUTH_SOCK`.
 
-**`bitgote run` no arranca en una máquina donde no corriste `setup`**: antes de lanzar verifica el usuario y los permisos, y si algo falta, se rechaza. Lo que no verifica es el firewall, ni se entera si algo lo borra después (por ejemplo, `systemctl stop nftables` en Debian o Ubuntu). Comprobalo una vez con lo que imprime `setup`, y de nuevo después de tocar el firewall:
+**`bitgote run` no arranca en una máquina donde no corriste `setup`**: antes de lanzar verifica el usuario y los permisos, y si algo falta, se rechaza. El firewall lo comprueba antes de cada lanzamiento, pero solo hacia 127.0.0.1, y no se entera si algo lo borra con el agente ya lanzado (por ejemplo, `systemctl stop nftables` en Debian o Ubuntu). La salida a internet y por IPv6 comprobala una vez con lo que imprime `setup`, y de nuevo después de tocar el firewall:
 
 ```
 curl -sS --max-time 5 -o /dev/null https://1.1.1.1                       # como vos: tiene que pasar
@@ -188,7 +188,7 @@ La honestidad es parte del producto. El detalle va a `docs/threat-model.md`; lo 
 - **No detecta inyecciones de prompt.** Limita lo que una inyección puede lograr: a dónde puede salir el tráfico, qué secreto se usa y con qué permiso.
 - **Sin `bitgote setup`, el control de salida es cooperativo.** El proxy ve lo que pasa por `HTTPS_PROXY`. Un agente que lo ignora, abre un socket directo o usa SSH o DNS sale sin pasar por BitGoTe. Frena la exfiltración accidental y la que usa herramientas estándar, no un bypass deliberado. Con `setup`, una regla de nftables rechaza todo lo que el usuario del agente mande por la red salvo la conexión al proxy.
 - **Lo que nftables no ve.** Los sockets Unix (el D-Bus del sistema, `systemd-resolved`, un socket de Docker abierto a todos): por ahí el agente puede sacar poco, pero no pasa por BitGoTe. Hay un solo usuario de agente y un solo puerto por máquina.
-- **`bitgote run` no comprueba el firewall.** Verifica el usuario y los permisos (no invoca sudo: si falla, el error aparece recién al lanzar), pero no que la regla esté cargada. Hay que probarlo una vez a mano con los dos `curl` que imprime `setup`.
+- **`bitgote run` comprueba el firewall solo hacia 127.0.0.1.** Antes de cada lanzamiento abre un puerto propio en 127.0.0.1 y, como `bitgote-agent`, intenta conectarse ahí: si la conexión llega, o si la prueba no puede correr, no lanza nada. Para eso ejecuta `bitgote` como el agente, así que tiene que estar instalado con `make install` (un binario en tu carpeta personal el agente no lo puede ejecutar). La salida a internet y por IPv6 no la prueba: eso se comprueba una vez a mano con los dos `curl` que imprime `setup`. La prueba encuentra una regla que falta, no un agente que ya está corriendo y la falsea.
 - **Un host permitido es un canal.** Si el agente puede escribir en un servicio permitido (un repo de GitHub, un bucket), puede sacar datos por ahí. Se acota con `method` y `path`.
 - El secreto queda atado a un servidor y una ruta, no a un campo puntual. Si la ruta permitida deja leer el valor de vuelta transformado de una forma rara, la redacción no lo tapa.
 - Lo que el token permite leer, el agente lo lee. Hay que usar tokens de alcance mínimo.

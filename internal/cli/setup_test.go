@@ -178,7 +178,7 @@ func TestPortFlag(t *testing.T) {
 }
 
 // The notes say what the firewall does not cover and how to find out whether it
-// works: run does not check it.
+// works: run checks 127.0.0.1 only, and needs bitgote where the agent runs it.
 func TestSetupNotes(t *testing.T) {
 	a, _, out := setupApp(t)
 	if err := runSetup(a, nil); err != nil {
@@ -187,7 +187,8 @@ func TestSetupNotes(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"sudo -u bitgote-agent curl", // the check that has to fail
-		"bitgote run no comprueba",   // and run does not do it for the human
+		"bitgote run comprueba",      // run checks a port of 127.0.0.1
+		"make install",               // as the agent, which cannot run a bitgote in the home
 		"sockets Unix",               // what nftables does not see
 		"log_format=json",            // the sudo log would hold the token
 	} {

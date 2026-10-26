@@ -53,6 +53,10 @@ func runRun(a *app, args []string) error {
 	if err := a.checkIsolation(); err != nil {
 		return err
 	}
+	// Without the rule, the agent goes out without the proxy.
+	if err := a.checkFirewall(); err != nil {
+		return err
+	}
 	infoPath, err := runFilePath()
 	if err != nil {
 		return err

@@ -79,6 +79,8 @@ type command struct {
 	args string // what goes after the name, for the usage line
 	help string
 	run  func(a *app, args []string) error
+	// hidden commands are for bitgote itself, and help does not list them.
+	hidden bool
 }
 
 // commands is every subcommand, in the order help shows them.
@@ -131,6 +133,9 @@ func (a *app) usage(w io.Writer) {
 	fmt.Fprintln(w, "uso: bitgote <comando> [argumentos]")
 	fmt.Fprintln(w)
 	for _, c := range commands {
+		if c.hidden {
+			continue
+		}
 		fmt.Fprintf(w, "  %-36s %s\n", strings.TrimSpace(c.name+" "+c.args), c.help)
 	}
 }

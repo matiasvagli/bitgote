@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -133,8 +134,12 @@ func (h *fakeHost) Stat(path string) (isolate.FileInfo, error) {
 func (h *fakeHost) Lstat(path string) (isolate.FileInfo, error) { return h.Stat(path) }
 
 // directCmd starts the agent's command itself, with the environment sudo
-// would have kept: the tests do not go through sudo.
+// would have kept: the tests do not go through sudo. The fake machine has the
+// firewall, so the probe is refused.
 func directCmd(l isolate.Launch) *exec.Cmd {
+	if isProbe(l) {
+		return exec.Command("sh", "-c", fmt.Sprintf("exit %d", probeRefused))
+	}
 	cmd := exec.Command(l.Command[0], l.Command[1:]...)
 	cmd.Env = l.Env
 	return cmd

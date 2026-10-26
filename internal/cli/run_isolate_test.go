@@ -126,10 +126,10 @@ func TestRunLaunchesAsTheAgentUser(t *testing.T) {
 	if err := runRun(a, append([]string{"--"}, command...)); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if len(spy.calls) != 1 {
-		t.Fatalf("launched %d times, want 1", len(spy.calls))
+	if len(spy.calls) != 2 || !isProbe(spy.calls[0]) {
+		t.Fatalf("launched %v, want the probe and then the command", spy.calls)
 	}
-	l := spy.calls[0]
+	l := spy.calls[1]
 
 	if l.Argv[0] != isolate.SudoPath {
 		t.Errorf("argv[0] = %q, want the absolute path of sudo", l.Argv[0])
@@ -250,7 +250,12 @@ func TestSudoCmd(t *testing.T) {
 func TestRunStartErrorNamesWhatFailed(t *testing.T) {
 	liveProxy(t)
 	a, _, _ := newRunApp(t, &fakeTerminal{})
-	a.newCmd = func(isolate.Launch) *exec.Cmd { return exec.Command("/nonexistent/sudo", "-n") }
+	a.newCmd = func(l isolate.Launch) *exec.Cmd {
+		if isProbe(l) {
+			return directCmd(l)
+		}
+		return exec.Command("/nonexistent/sudo", "-n")
+	}
 
 	err := runRun(a, []string{"--", "claude"})
 	if err == nil || !strings.Contains(err.Error(), "/nonexistent/sudo") {

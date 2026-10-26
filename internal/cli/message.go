@@ -49,6 +49,8 @@ var messages = []struct {
 	{isolate.ErrRunningAsRoot, "bitgote no corre como root; usá tu usuario"},
 	{isolate.ErrHomeOpen, "tu carpeta personal está abierta a otros usuarios; cerrala con chmod o-rwx (bitgote setup muestra el comando)"},
 	{isolate.ErrVaultOpen, "la bóveda o su carpeta están abiertas al grupo o a otros usuarios"},
+	{ErrFirewallOpen, "el firewall no frena al agente; corré sudo systemctl restart bitgote-nft.service o el script de bitgote setup de nuevo"},
+	{ErrFirewallUnchecked, "no se pudo comprobar el firewall como bitgote-agent; bitgote tiene que estar instalado donde el agente lo pueda ejecutar (make install) y sudo configurado con bitgote setup"},
 	{isolate.ErrShareDir, "la carpeta de archivos públicos no sirve; bitgote setup muestra cómo crearla"},
 	{isolate.ErrBadConfig, "los datos para el aislamiento no son válidos"},
 	{isolate.ErrBadLaunch, "no se pudo armar el lanzamiento del agente"},

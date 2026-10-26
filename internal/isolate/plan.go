@@ -57,6 +57,7 @@ const (
 	StepFirewall  StepID = "firewall"
 	StepSudoers   StepID = "sudoers"
 	StepWorkspace StepID = "workspace"
+	StepStop      StepID = "stop" // undo only: what the agent has running
 )
 
 // Step is one thing the human runs. bitgote only prints it.
@@ -162,15 +163,7 @@ func workspace(human Account, ws string) []string {
 	acl := quote(fmt.Sprintf("u:%s:rwX,u:%s:rwX", AgentUser, human.Name))
 	var lines []string
 	if Within(human.Home, ws) {
-		dirs := []string{quote(human.Home)}
-		rel, _ := filepath.Rel(human.Home, ws)
-		parts := strings.Split(rel, string(filepath.Separator))
-		dir := human.Home
-		for _, part := range parts[:len(parts)-1] {
-			dir = filepath.Join(dir, part)
-			dirs = append(dirs, quote(dir))
-		}
-		lines = append(lines, "setfacl -m "+quote("u:"+AgentUser+":--x")+" "+strings.Join(dirs, " "))
+		lines = append(lines, "setfacl -m "+quote("u:"+AgentUser+":--x")+" "+pathTo(human.Home, ws))
 	}
 	return append(lines,
 		"setfacl -R -m "+acl+" "+quote(ws),
@@ -178,7 +171,32 @@ func workspace(human Account, ws string) []string {
 	)
 }
 
+// pathTo is home and the directories between it and ws, quoted for the shell.
+// ws has to be inside home.
+func pathTo(home, ws string) string {
+	dirs := []string{quote(home)}
+	rel, _ := filepath.Rel(home, ws)
+	parts := strings.Split(rel, string(filepath.Separator))
+	dir := home
+	for _, part := range parts[:len(parts)-1] {
+		dir = filepath.Join(dir, part)
+		dirs = append(dirs, quote(dir))
+	}
+	return strings.Join(dirs, " ")
+}
+
 func (c Config) validate() error {
+	if err := c.validateTargets(); err != nil {
+		return err
+	}
+	if c.Port < 1024 || c.Port > 65535 {
+		return fmt.Errorf("%w: port %d is not between 1024 and 65535", ErrBadConfig, c.Port)
+	}
+	return nil
+}
+
+// validateTargets checks what ends up in the commands as a name or a path.
+func (c Config) validateTargets() error {
 	if c.Human.UID == 0 {
 		return ErrRunningAsRoot
 	}
@@ -187,9 +205,6 @@ func (c Config) validate() error {
 	}
 	if !plainPath(c.Human.Home) || c.Human.Home == "/" {
 		return fmt.Errorf("%w: home is not an absolute, clean path", ErrBadConfig)
-	}
-	if c.Port < 1024 || c.Port > 65535 {
-		return fmt.Errorf("%w: port %d is not between 1024 and 65535", ErrBadConfig, c.Port)
 	}
 	for _, p := range c.Protected {
 		if !plainPath(p) {
@@ -250,6 +265,9 @@ func Within(dir, path string) bool {
 	}
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
+
+// Quote wraps s for a POSIX shell, for the commands cli prints around a plan.
+func Quote(s string) string { return quote(s) }
 
 // quote wraps s for a POSIX shell.
 func quote(s string) string {

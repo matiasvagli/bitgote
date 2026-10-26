@@ -122,6 +122,18 @@ sudo -u bitgote-agent curl -sS --max-time 5 -o /dev/null https://1.1.1.1 # como 
 
 El costo: el agente es otro usuario y tiene su propio login (`claude` se loguea aparte). Detalle y límites en [`docs/plan-mvp.md`](docs/plan-mvp.md), sección "Aislamiento en la fase 5b".
 
+**Lo que el aislamiento no cubre: un agente que corrés con tu usuario, sin `bitgote run`.** Ese agente puede todo lo que podés vos: editar tu `~/.bashrc` o `~/.zshrc` para capturar la passphrase la próxima vez que la tipees, copiar `vault.age` para probar passphrases sin apuro, o salir a internet sin pasar por el proxy. Los agentes, siempre con `bitgote run`.
+
+### Deshacer todo (`bitgote setup --undo`)
+
+```
+bitgote setup --undo --workspace /srv/sistemazona > undo.sh   # los mismos --workspace que le diste a setup
+sh undo.sh                                                     # se puede correr de nuevo si se cortó a mitad
+make uninstall                                                 # el binario
+```
+
+Saca el sudoers, vence la cuenta del agente (cron y at no lo lanzan más) y mata sus procesos, le pasa a tu usuario los archivos que el agente creó en las carpetas de trabajo y les saca las ACL, y borra `/var/lib/bitgote`, el usuario `bitgote-agent` con su home y, al final, la regla de nftables con su unidad. Si un `setfacl` falla, en esa carpeta hay archivos que no son tuyos (de docker o de `sudo make`): la salida dice cómo listarlos. Sin `--workspace`, las ACL quedan y los archivos del agente quedan a nombre de un UID que hereda el próximo usuario que se cree. **No toca tu bóveda, tu registro de auditoría ni el modo de tu carpeta personal**: los comandos para eso salen comentados, para que decidas vos.
+
 ## Reglas que no se rompen
 
 1. El valor de un secreto nunca sale del proceso, salvo hacia el servidor que permite la política. No va a logs, errores, auditoría, argv, variables de entorno ni archivos temporales.
@@ -141,9 +153,9 @@ Go 1.26, `make check` (gofmt, `go vet`, `go test -race`, `test-kdf` y `govulnche
 | `tty` | Passphrase y confirmaciones por `/dev/tty`, sin eco, con limpieza de typeahead | ✅ |
 | `redact` | Tapa el valor crudo, en hex, base64 y con escape JSON o URL | ✅ |
 | `audit` | Registro JSONL de qué secreto se usó, qué host se bloqueó y quién aprobó. Nunca valores; si el registro falla, el proxy se detiene | ✅ |
-| `cli` | `init`, `secret set/gen/ls/rm`, `policy check/approve/summary`, `proxy`, `run`, `setup`. Flujo real probado con `curl` contra un servidor TLS local | ✅ |
+| `cli` | `init`, `secret set/gen/ls/rm`, `policy check/approve/summary`, `proxy`, `run`, `setup` (y `setup --undo`). Flujo real probado con `curl` contra un servidor TLS local | ✅ |
 | `proxy` | CONNECT con token, control de salida, túnel o intercepción según la política, sustitución escapada en headers y body (JSON y form), redacción de la respuesta y aprobación humana por la TTY | ✅ |
-| `isolate` | El plan que imprime `setup` (usuario, nftables, sudoers, ACL), la verificación que hace `run` antes de lanzar al agente y el lanzamiento con `sudo -n -u`. Nunca ejecuta nada con privilegios ni corre como root | ✅ tests y prueba de red a mano |
+| `isolate` | El plan que imprime `setup` (usuario, nftables, sudoers, ACL) y el que lo deshace, la verificación que hace `run` antes de lanzar al agente y el lanzamiento con `sudo -n -u`. Nunca ejecuta nada con privilegios ni corre como root | ✅ tests y prueba de red a mano |
 
 ## Qué falta para v0.1
 

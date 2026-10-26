@@ -2,7 +2,7 @@ BIN    := bin/bitgote
 PREFIX ?= /usr/local
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.1.4
 
-.PHONY: test test-kdf vet fmt-check vuln check build install
+.PHONY: test test-kdf vet fmt-check vuln check build install uninstall
 
 # bitgote_fastkdf baja el costo de scrypt para que los tests de cli no pasen
 # el timeout de go test (ver internal/vault/fastkdf.go). Nunca va en build ni install.
@@ -38,3 +38,7 @@ build:
 # /usr/local/bin es de root: el agente, que corre con el usuario normal, no puede reemplazar el binario.
 install: build
 	sudo install -o root -g root -m 0755 $(BIN) $(PREFIX)/bin/bitgote
+
+# Solo el binario. Lo que armó bitgote setup se deshace con bitgote setup --undo, antes de esto.
+uninstall:
+	sudo rm -f $(PREFIX)/bin/bitgote

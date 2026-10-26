@@ -72,10 +72,10 @@ type proxyRun struct {
 	cleanups []func()   // in the order they were added
 }
 
-// startProxy checks everything it can before asking for the passphrase,
-// then unlocks the vault, checks that the policy is the approved one and
-// starts serving on 127.0.0.1:port, or on any free port if port is 0. Nothing
-// is left behind on error.
+// startProxy checks everything it can and takes 127.0.0.1:port (any free port
+// if port is 0) before asking for the passphrase, then unlocks the vault,
+// checks that the policy is the approved one and starts serving. Nothing is
+// left behind on error.
 func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun, err error) {
 	infoPath, err := runFilePath()
 	if err != nil {
@@ -118,6 +118,16 @@ func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun,
 		}
 	}()
 
+	// Also before the passphrase: a port that is taken shows now, not after
+	// the human typed it. Anyone local can connect from here on, but nobody gets
+	// through without the token, and the token only exists in the files below.
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	run.addr = ln.Addr().String()
+	run.cleanups = append(run.cleanups, func() { ln.Close() })
+
 	v, err := unlock(t, vaultPath)
 	if err != nil {
 		return nil, err
@@ -154,15 +164,8 @@ func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun,
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err != nil {
-		return nil, fmt.Errorf("listen: %w", err)
-	}
-	run.addr = ln.Addr().String()
-
 	// The files go last: once they exist, bitgote run can find the proxy.
 	if err := writeProxyInfo(infoPath, run.addr, token, srv.CACert()); err != nil {
-		ln.Close()
 		return nil, err
 	}
 	run.cleanups = append(run.cleanups, func() { removeProxyInfo(infoPath) })
@@ -197,8 +200,8 @@ func (pr *proxyRun) fail(err error) {
 	}
 }
 
-// close runs the cleanups backwards: the files first, so bitgote run stops
-// finding the proxy, and the vault last.
+// close runs the cleanups backwards: the server and the files first, so
+// bitgote run stops finding the proxy, then the vault, and the port last.
 func (pr *proxyRun) close() {
 	for i := len(pr.cleanups) - 1; i >= 0; i-- {
 		pr.cleanups[i]()

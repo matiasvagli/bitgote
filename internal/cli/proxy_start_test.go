@@ -14,6 +14,7 @@ import (
 
 	"github.com/matiasvagli/bitgote/internal/audit"
 	"github.com/matiasvagli/bitgote/internal/proxy"
+	"github.com/matiasvagli/bitgote/internal/vault"
 )
 
 // dumpableTerminal records the dumpable flag when the passphrase is asked.
@@ -226,6 +227,7 @@ func TestStartProxyListensOnThePort(t *testing.T) {
 
 // A port that is taken is an error with a message that says what to do, and
 // the proxy does not move to another port: the firewall would not let it through.
+// It shows before the passphrase is asked, not after the human typed it.
 func TestStartProxyPortInUse(t *testing.T) {
 	testEnv(t)
 	keepDumpable(t)
@@ -245,6 +247,9 @@ func TestStartProxyPortInUse(t *testing.T) {
 	}
 	if msg := message(err); !strings.Contains(msg, "--port") {
 		t.Errorf("message = %q, want it to point at --port", msg)
+	}
+	if len(term.asked) != 0 {
+		t.Errorf("asked %q before finding the port taken", term.asked)
 	}
 	if fileExists(mustRunFilePath(t)) {
 		t.Error("proxy.json left behind by a proxy that did not start")
@@ -270,4 +275,31 @@ func TestProxyPortFlagAcceptsAPortInRange(t *testing.T) {
 	if err == nil || errors.Is(err, ErrUsage) {
 		t.Errorf("err = %v, want the error of the missing policy", err)
 	}
+}
+
+// The port is taken before the passphrase, so a proxy that fails after it
+// has to give the port back: the next try would find it busy.
+func TestStartProxyFreesThePortOnError(t *testing.T) {
+	testEnv(t)
+	keepDumpable(t)
+	preparedVault(t, policyBody)
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	probe.Close()
+
+	term := &fakeTerminal{hidden: [][]byte{[]byte("not the passphrase")}}
+	a, _, _ := newTestApp(term)
+	// It has to fail after the listen: an earlier error frees nothing.
+	if _, err := a.startProxy(term, policyAt(t, policyBody), port); !errors.Is(err, vault.ErrWrongPassphrase) {
+		t.Fatalf("err = %v, want ErrWrongPassphrase", err)
+	}
+	nothingLeft(t)
+	again, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("port still taken after a failed start: %v", err)
+	}
+	again.Close()
 }

@@ -1,9 +1,8 @@
 # BitGoTe 🥸
 ## Sistema de seguridad para agentes de inteligencia artificial
 
-> **Estado:** boceto · 22/10/2026
-> Consolida la visión original más las decisiones tomadas en la charla de diseño.
-> Nada de esto está implementado todavía.
+> **Estado:** visión de origen · 22/10/2026. No refleja el estado actual: donde difiera, mandan [`plan-mvp.md`](plan-mvp.md) (plan vigente) y el README (qué hay hoy).
+> Consolida la visión original más las decisiones tomadas en la charla de diseño. Hoy hay implementado el pilar 1, el control de salida y el aislamiento por usuario; el guardián de bases de datos y la jaula con Landlock/seccomp siguen sin hacerse.
 
 ---
 

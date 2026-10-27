@@ -116,7 +116,7 @@ query($projectId: String!, $environmentId: String!, $serviceId: String) {
 **Reglas comunes**
 
 - Respuesta del proveedor: status 200, hasta 4 MiB, `Content-Encoding` solo identidad, `Content-Type` JSON. Cualquier otra cosa → error, y **el cuerpo nunca se devuelve al agente ni va al error**.
-- Nombres: tienen que cumplir `[A-Za-z_][A-Za-z0-9_]*` (o estar en `rename`). Uno inválido o repetido rechaza toda la importación y el error lo nombra (los nombres no son valores).
+- Nombres: tienen que cumplir `[A-Za-z_][A-Za-z0-9_]*` (o estar en `rename`). Uno inválido o repetido rechaza toda la importación. El error lo nombra solo si el nombre no contiene ningún valor de la respuesta; si no, dice "a variable whose name holds a value". El proxy tapa sus errores, pero con los valores que tenía antes del pedido: los de esta respuesta todavía no están. Cuentan todos los que el adaptador se queda como texto, de 8 bytes o más y no `system`, también los de la variable que falló. En Vercel no cuentan los de otro `target` ni los de una rama, que se descartan antes: un nombre que contenga uno de esos saldría en el error. Lo mismo para un valor inválido o que no es texto, y un tipo desconocido de Vercel.
 - Un nombre que contiene un valor (de esta importación o de la bóveda, en cualquier mayúscula) rechaza toda la importación antes de guardar nada, y el error no dice cuál: el nombre iría a la auditoría y a la bóveda, donde nada lo tapa.
 - Si la auditoría falla mientras graba las variables, el agente recibe 503 y no las referencias.
 - Valores: menos de 8 bytes → `short`. Un valor con NUL, UTF-8 inválido o de más de 64 KiB rechaza toda la importación (`ErrBadValue`).
@@ -142,6 +142,7 @@ internal/
 ├── policy/import.go          sección `import`: parseo y validación
 ├── provider/                 crítico (no se delega)
 │   ├── provider.go           Entry{Name, State, Value}, Fetch, Doer, Source
+│   ├── field.go              una variable tal como la leyó el adaptador; cómo la nombra un error
 │   ├── railway.go            pedido fijo + lectura
 │   ├── vercel.go             pedido fijo + lectura
 │   ├── errors.go

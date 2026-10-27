@@ -33,6 +33,13 @@ func runPolicyApprove(a *app, args []string) error {
 		return err
 	}
 
+	// A running proxy applies the policy it read when it started and never
+	// rereads the seal: a new seal now would leave the vault approving a
+	// policy that is not the one in force. Before the passphrase, and again
+	// before saving: a proxy may have opened while the human decided.
+	if err := checkProxyClosed(); err != nil {
+		return err
+	}
 	fp := p.Fingerprint()
 	approved := false
 	err = a.withTerminal(func(t terminal) error {
@@ -58,6 +65,9 @@ func runPolicyApprove(a *app, args []string) error {
 		}
 		if !ok {
 			return ErrNotConfirmed
+		}
+		if err := checkProxyClosed(); err != nil {
+			return err
 		}
 		if err := v.SetSeal(p.Project(), fp); err != nil {
 			return fmt.Errorf("set seal: %w", err)

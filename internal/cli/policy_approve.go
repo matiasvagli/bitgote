@@ -37,7 +37,7 @@ func runPolicyApprove(a *app, args []string) error {
 	// rereads the seal: a new seal now would leave the vault approving a
 	// policy that is not the one in force. Before the passphrase, and again
 	// before saving: a proxy may have opened while the human decided.
-	if err := checkProxyClosed(); err != nil {
+	if err := checkCanSave(); err != nil {
 		return err
 	}
 	fp := p.Fingerprint()
@@ -66,17 +66,16 @@ func runPolicyApprove(a *app, args []string) error {
 		if !ok {
 			return ErrNotConfirmed
 		}
-		if err := checkProxyClosed(); err != nil {
-			return err
-		}
-		if err := v.SetSeal(p.Project(), fp); err != nil {
-			return fmt.Errorf("set seal: %w", err)
-		}
-		if err := v.Save(); err != nil {
-			return fmt.Errorf("save vault: %w", err)
-		}
-		approved = true
-		return nil
+		return withProxyClosed(func() error {
+			if err := v.SetSeal(p.Project(), fp); err != nil {
+				return fmt.Errorf("set seal: %w", err)
+			}
+			if err := v.Save(); err != nil {
+				return fmt.Errorf("save vault: %w", err)
+			}
+			approved = true
+			return nil
+		})
 	})
 	if err != nil {
 		return err

@@ -206,25 +206,86 @@ func (i proxyInfo) alive() bool {
 	return true
 }
 
+// withProxyClosed runs save, the vault's, after checkProxyClosed, and keeps
+// a proxy from starting until it returns. A proxy reads the vault before its
+// info exists, so the check alone could miss one that would keep the copy
+// from before the save.
+func withProxyClosed(save func() error) error {
+	path, err := runFilePath()
+	if err != nil {
+		return save() // no proxy can run
+	}
+	release, err := lockRunDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := checkProxyClosed(); err != nil {
+		return err
+	}
+	return save()
+}
+
+// checkCanSave is a command's check before the passphrase. It also takes the
+// lock and lets go: a proxy that is starting, or a runtime dir that can't be
+// locked, shows before the human types, not after.
+func checkCanSave() error {
+	return withProxyClosed(func() error { return nil })
+}
+
+// lockRunDir takes the runtime dir's lock, held by a proxy from before it
+// reads the vault until its info is written, and by a command from its last
+// check until it saved. It doesn't wait: a proxy holds it while the human
+// types the passphrase.
+func lockRunDir(dir string) (release func(), err error) {
+	d, err := openPrivateDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		d.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrVaultBusy
+		}
+		return nil, fmt.Errorf("lock %s: %w", dir, err)
+	}
+	return func() { d.Close() }, nil
+}
+
 // privateDir makes dir, 0700, and checks that it is the user's, that it is
 // not a link and that nobody else can read or write in it.
 func privateDir(dir string) error {
+	d, err := openPrivateDir(dir)
+	if err != nil {
+		return err
+	}
+	return d.Close()
+}
+
+// openPrivateDir is privateDir that returns the directory open.
+func openPrivateDir(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create run dir: %w", err)
+		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
 	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return fmt.Errorf("%w: %s is not a plain directory", ErrInsecureRunDir, dir)
+		return nil, fmt.Errorf("%w: %s is not a plain directory", ErrInsecureRunDir, dir)
 	}
-	defer d.Close()
 	fi, err := d.Stat()
 	if err == nil {
 		err = checkPrivate(fi, 0o077)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", dir, err)
+		d.Close()
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
-	return nil
+	return d, nil
 }
 
 // checkPrivate wants fi owned by the current user, with none of the

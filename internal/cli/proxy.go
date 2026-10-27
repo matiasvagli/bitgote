@@ -128,6 +128,14 @@ func (a *app) startProxy(t terminal, policyPath string, port int) (pr *proxyRun,
 	run.addr = ln.Addr().String()
 	run.cleanups = append(run.cleanups, func() { ln.Close() })
 
+	// Held until the info is written: a command that saved after this
+	// proxy read the vault would find no info and leave it with the old copy.
+	release, err := lockRunDir(filepath.Dir(infoPath))
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	v, err := unlock(t, vaultPath)
 	if err != nil {
 		return nil, err

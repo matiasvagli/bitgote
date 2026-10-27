@@ -53,6 +53,10 @@ func runRun(a *app, args []string) error {
 	if err := a.checkIsolation(); err != nil {
 		return err
 	}
+	// An imported .env the agent can read hands it every value in it.
+	if err := a.checkImportedFiles(); err != nil {
+		return err
+	}
 	// Without the rule, the agent goes out without the proxy.
 	if err := a.checkFirewall(); err != nil {
 		return err

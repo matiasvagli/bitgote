@@ -165,6 +165,77 @@ func TestSecretSetBadValue(t *testing.T) {
 	}
 }
 
+// A reference goes unredacted to the vault, the audit log and the terminal:
+// one that holds the value it is given is refused, in any form the proxy
+// hides.
+func TestSecretSetRefHoldsValue(t *testing.T) {
+	const held = "hunter2hunter2"
+	tests := []struct {
+		name  string
+		seed  map[string]string
+		ref   string
+		value string
+	}{
+		{"name holds the value", nil, "app/prod/POSTGRES_USER", "postgres"},
+		{"name is the value", nil, "app/prod/HUNTER2HUNTER2", held},
+		{"in hex", nil, "app/prod/X_706f7374677265735f", "postgres_"},
+		{"in base64", nil, "app/prod/X_aHVudGVyMmh1bnRlcjI", held},
+		{"project is the value", nil, "postgres/prod/USER", "postgres"},
+		{"across environment and name", nil, "app/prod/USER", "prod/user"},
+		{"name holds another secret's value", map[string]string{"other/prod/DB_PASS": held}, "app/prod/HUNTER2HUNTER2", importA},
+		{"value is in another secret's name", map[string]string{"other/prod/HUNTER2HUNTER2": oldValue}, "app/prod/DB_PASS", held},
+		{"replacing an existing one",
+			map[string]string{"other/prod/HUNTER2HUNTER2": importA, "app/prod/DB_PASS": oldValue}, "app/prod/DB_PASS", held},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testEnv(t)
+			path := seedVault(t, tt.seed)
+			_, exists := tt.seed[tt.ref]
+			confirms := []bool{}
+			if exists {
+				confirms = []bool{true}
+			}
+			term := &fakeTerminal{hidden: [][]byte{[]byte(testPass), []byte(tt.value)}, confirms: confirms}
+			a, stdout, _ := newTestApp(term)
+
+			err := runSecretSet(a, []string{tt.ref})
+			if !errors.Is(err, vault.ErrRefHoldsValue) {
+				t.Fatalf("err = %v, want vault.ErrRefHoldsValue", err)
+			}
+			// The ref holds a value: naming it would show it.
+			for _, out := range []string{err.Error(), message(err)} {
+				if low := strings.ToLower(out); strings.Contains(low, strings.ToLower(tt.value)) || strings.Contains(low, strings.ToLower(tt.ref)) {
+					t.Errorf("%q shows the value or the ref", out)
+				}
+			}
+			// The way out when the value is no secret, or an old ref holds it.
+			for _, want := range []string{"--except", "secret rm"} {
+				if !strings.Contains(message(err), want) {
+					t.Errorf("message does not say %q", want)
+				}
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want nothing", stdout)
+			}
+			if !wiped(term.given) {
+				t.Error("the value buffer was not wiped")
+			}
+			v := reopenVault(t, path)
+			if exists {
+				if ok, _ := storedValue(t, v, tt.ref, oldValue); !ok {
+					t.Error("the old value was replaced")
+				}
+				return
+			}
+			r, _ := secret.ParseRef(tt.ref)
+			if _, err := v.Get(r); !errors.Is(err, vault.ErrNotFound) {
+				t.Errorf("Get after a refused value: %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
 func TestSecretSetErrors(t *testing.T) {
 	tests := []struct {
 		name      string

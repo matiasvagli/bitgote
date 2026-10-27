@@ -37,12 +37,12 @@ func TestProbeHelper(t *testing.T) {
 	}
 }
 
-// probeWith is a newCmd that launches the probe in mode and every other command
-// as directCmd does. The probe gets the address run gave it.
+// probeWith is a newCmd that launches the probes in mode and every other
+// command as directCmd does. The probe gets the arguments run gave it.
 func probeWith(mode string, calls *[]isolate.Launch) func(isolate.Launch) *exec.Cmd {
 	return func(l isolate.Launch) *exec.Cmd {
 		*calls = append(*calls, l)
-		if !isProbe(l) {
+		if !isProbe(l) && !isReadProbe(l) {
 			return directCmd(l)
 		}
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestProbeHelper$", "--"}, l.Command[1:]...)...)

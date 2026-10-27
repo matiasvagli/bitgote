@@ -152,10 +152,14 @@ func (h *fakeHost) Lstat(path string) (isolate.FileInfo, error) { return h.Stat(
 
 // directCmd starts the agent's command itself, with the environment sudo
 // would have kept: the tests do not go through sudo. The fake machine has the
-// firewall, so the probe is refused.
+// firewall, so the probe is refused, and the agent can't read the human's
+// files.
 func directCmd(l isolate.Launch) *exec.Cmd {
-	if isProbe(l) {
+	switch {
+	case isProbe(l):
 		return exec.Command("sh", "-c", fmt.Sprintf("exit %d", probeRefused))
+	case isReadProbe(l):
+		return exec.Command("sh", "-c", fmt.Sprintf("exit %d", readProbeDenied))
 	}
 	cmd := exec.Command(l.Command[0], l.Command[1:]...)
 	cmd.Env = l.Env

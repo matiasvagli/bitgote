@@ -237,3 +237,38 @@ func TestDoctorProxyMissingCAAndDeadListener(t *testing.T) {
 		}
 	}
 }
+
+// doctor reads the list of imported .env files but can't check them: that
+// takes sudo. A broken list fails, like it stops run.
+func TestDoctorEnvFiles(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T)
+		want    string
+		wantErr bool
+	}{
+		{"none", func(*testing.T) {}, "[NO COMPROBADO] .env importados: 0 anotados en ", false},
+		{"two", func(t *testing.T) { importEnvFiles(t, "/home/human/a/.env", "/home/human/b/.env") }, "[NO COMPROBADO] .env importados: 2 anotados en ", false},
+		{"broken", func(t *testing.T) {
+			path, _ := envFilesPath()
+			writeEnvFiles(t, path, "{")
+		}, "[FALLO] .env importados", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, out, _ := doctorApp(t)
+			tt.setup(t)
+			err := runDoctor(a, []string{"--policy", policyAt(t, policyBody)})
+			if (err != nil) != tt.wantErr {
+				t.Errorf("err = %v, want error %t", err, tt.wantErr)
+			}
+			if !strings.Contains(out.String(), tt.want) {
+				t.Errorf("output lacks %q: %s", tt.want, out)
+			}
+			// The human needs the path to fix or remove the list.
+			if path, _ := envFilesPath(); !strings.Contains(out.String(), path) {
+				t.Errorf("output lacks the list path %s: %s", path, out)
+			}
+		})
+	}
+}

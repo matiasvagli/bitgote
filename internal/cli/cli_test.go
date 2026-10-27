@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/matiasvagli/bitgote/internal/dotenv"
 	"github.com/matiasvagli/bitgote/internal/policy"
 	"github.com/matiasvagli/bitgote/internal/vault"
 )
@@ -133,10 +134,54 @@ func TestMessage(t *testing.T) {
 		{fmt.Errorf("open vault: %w", vault.ErrWrongPassphrase), "passphrase incorrecta (open vault: wrong passphrase"},
 		{fmt.Errorf("proxy: %w", policy.ErrPolicyChanged), "bitgote.yaml cambió"},
 		{errors.New("algo raro"), "algo raro"},
+		{vault.ErrRefHoldsValue, "una referencia contendría un valor de la bóveda"},
 	}
 	for _, tt := range tests {
 		if got := message(tt.err); !strings.HasPrefix(got, tt.want) {
 			t.Errorf("message(%v) = %q, want prefix %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+// Every error of import-env and of its check in run tells the human what to
+// do, in Spanish.
+func TestMessageForImportedEnvFiles(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("%w: /home/human/app/.env", ErrEnvFileReadable), "chmod o-rwx"},
+		{fmt.Errorf("%w: /home/human/app/.env: exit code 1", ErrEnvFileUnchecked), "make install"},
+		{fmt.Errorf("%w: /home/human/.local/state/bitgote/envfiles.json: no files", ErrBadEnvFiles), "import-env"},
+		// A full list is not broken: deleting it drops the files it has, so
+		// the way out keeps a copy and checks them again before run.
+		{fmt.Errorf("%w: it would be too large", ErrEnvFilesFull), "copiá la lista"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrTextAfterQuote}, "su propia línea"},
+		// The list's own explanation wins over the one of the proxy's files.
+		{fmt.Errorf("%w: %w", ErrBadEnvFiles, ErrInsecureRunDir), "import-env"},
+		{ErrEnvFilePath, "UTF-8"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrCarriageReturn}, "dos2unix"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrNeedsQuotes}, "comillas simples"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrNeedsQuotes}, "o dobles si tiene '"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrNeedsQuotes}, "secret set"},
+		// Quotes don't fix these: each dotenv library reads them its own way.
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrBacktickQuote}, "secret set"},
+		{&dotenv.LineError{Line: 2, Err: dotenv.ErrBadEscape}, "secret set"},
+		{fmt.Errorf("%w: NODE_EVN", ErrExceptNotInFile), "--except"},
+	}
+	for _, tt := range tests {
+		if got := message(tt.err); !strings.Contains(got, tt.want) {
+			t.Errorf("message(%v) = %q, want it to say %q", tt.err, got, tt.want)
+		}
+	}
+	for _, err := range []error{
+		dotenv.ErrTooLarge, dotenv.ErrTooManyEntries, dotenv.ErrEncoding, dotenv.ErrCarriageReturn, dotenv.ErrSyntax,
+		dotenv.ErrBadName, dotenv.ErrNeedsQuotes, dotenv.ErrBacktickQuote, dotenv.ErrBadEscape,
+		dotenv.ErrUnclosedQuote, dotenv.ErrTextAfterQuote, dotenv.ErrDuplicateName, dotenv.ErrNameHoldsValue,
+	} {
+		lerr := &dotenv.LineError{Line: 7, Err: err}
+		if got := message(lerr); got == lerr.Error() || !strings.Contains(got, "line 7") {
+			t.Errorf("message(%v) = %q, want an explanation and the line", lerr, got)
 		}
 	}
 }

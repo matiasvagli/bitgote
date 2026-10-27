@@ -83,6 +83,8 @@ func TestVaultWritesRefusedWhileProxyRuns(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, ErrProxyOpen)
 			}
 			checkUnchanged(t, path, ref)
+			// Refusing lets go of the lock too.
+			holdRunDir(t)
 		})
 		t.Run(c.name+" with a dead proxy's info", func(t *testing.T) {
 			testEnv(t)

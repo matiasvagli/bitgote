@@ -279,3 +279,26 @@ func TestSecretGenVaultErrors(t *testing.T) {
 		}
 	})
 }
+
+// A generated value is random, but the ref may hold another one of the
+// vault: the error must not name it.
+func TestSecretGenRefHoldsValue(t *testing.T) {
+	testEnv(t)
+	path := seedVault(t, map[string]string{"other/prod/DB_PASS": heldValue})
+	term := &fakeTerminal{hidden: [][]byte{[]byte(testPass)}}
+	a, stdout, _ := newTestApp(term)
+
+	err := runSecretGen(a, []string{"app/prod/X_" + strings.ToUpper(heldValue)})
+	if !errors.Is(err, vault.ErrRefHoldsValue) {
+		t.Fatalf("err = %v, want vault.ErrRefHoldsValue", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), heldValue) {
+		t.Errorf("error %q shows the ref", err)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing", stdout)
+	}
+	if _, err := reopenVault(t, path).Get(secret.Ref{Project: "app", Env: "prod", Name: "X_HELDVALUE12"}); !errors.Is(err, vault.ErrNotFound) {
+		t.Errorf("Get = %v, want ErrNotFound", err)
+	}
+}

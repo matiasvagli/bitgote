@@ -31,7 +31,7 @@ func runSecretSet(a *app, args []string) error {
 	}
 	// Before the passphrase, and again before saving: a proxy may have
 	// opened while the human typed.
-	if err := checkProxyClosed(); err != nil {
+	if err := checkCanSave(); err != nil {
 		return err
 	}
 	err = a.withTerminal(func(t terminal) error {
@@ -77,15 +77,17 @@ func runSecretSet(a *app, args []string) error {
 			return fmt.Errorf("new %s: %w", ref, err)
 		}
 		if err := v.Put(s); err != nil {
+			if errors.Is(err, vault.ErrRefHoldsValue) {
+				return err // ref would show the value it holds
+			}
 			return fmt.Errorf("store %s: %w", ref, err)
 		}
-		if err := checkProxyClosed(); err != nil {
-			return err
-		}
-		if err := v.Save(); err != nil {
-			return fmt.Errorf("save vault: %w", err)
-		}
-		return nil
+		return withProxyClosed(func() error {
+			if err := v.Save(); err != nil {
+				return fmt.Errorf("save vault: %w", err)
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return err

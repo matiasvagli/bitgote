@@ -6,22 +6,30 @@ import (
 	"path/filepath"
 )
 
-// auditPath is $XDG_STATE_HOME/bitgote/audit.jsonl, usually
-// ~/.local/state/bitgote/audit.jsonl. Like the XDG spec says, a relative
-// XDG_STATE_HOME is ignored.
-func auditPath() (string, error) {
+// stateDir is $XDG_STATE_HOME/bitgote, usually ~/.local/state/bitgote. Like
+// the XDG spec says, a relative XDG_STATE_HOME is ignored.
+func stateDir() (string, error) {
 	if dir := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(dir) {
-		return filepath.Join(dir, "bitgote", "audit.jsonl"), nil
+		return filepath.Join(dir, "bitgote"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("find home dir: %w", err)
 	}
-	// The audit log would land wherever the process happens to be.
+	// The state would land wherever the process happens to be.
 	if !filepath.IsAbs(home) {
 		return "", ErrRelativeHome
 	}
-	return filepath.Join(home, ".local", "state", "bitgote", "audit.jsonl"), nil
+	return filepath.Join(home, ".local", "state", "bitgote"), nil
+}
+
+// auditPath is audit.jsonl in the state dir.
+func auditPath() (string, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "audit.jsonl"), nil
 }
 
 // runFilePath is $XDG_RUNTIME_DIR/bitgote/proxy.json, where the proxy leaves

@@ -77,6 +77,13 @@ func runDoctor(a *app, args []string) error {
 	} else {
 		unknown("Proxy", detail)
 	}
+	if path, err := envFilesPath(); err != nil {
+		report(".env importados", "", err)
+	} else if files, err := readEnvFiles(path); err != nil {
+		report(".env importados", "", err)
+	} else {
+		unknown(".env importados", fmt.Sprintf("%d anotados en %s; run comprueba como el agente que no puede leerlos", len(files), path))
+	}
 	unknown("Firewall", "no se consultó nftables ni se ejecutaron sudo o pruebas de salida de red")
 	unknown("ACL y privilegios", "no se inspeccionaron ACL, sudoers, sockets Unix ni grupos con poder administrativo")
 	if failed {

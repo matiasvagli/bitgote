@@ -199,6 +199,28 @@ func TestOutgoingWipesBody(t *testing.T) {
 	}
 }
 
+// A request that fails after the body was prepared leaves nothing of it
+// behind: the body that would have been sent is wiped, not just dropped.
+func TestOutgoingWipesBodyOnFailure(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	h.approver.answers = []Answer{AnswerNo}
+	raw := rawReq("GET", "/v1/me", `{"a":"plain"}`, "Authorization: "+tokenRefText)
+	r, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatalf("ReadRequest: %v", err)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if _, err := h.srv.outgoing(r, "api.secret.com", body); !errors.Is(err, ErrNotApproved) {
+		t.Fatalf("outgoing error = %v, want %v", err, ErrNotApproved)
+	}
+	if strings.Trim(string(body), "\x00") != "" {
+		t.Errorf("body after the failure = %q, want zeros", body)
+	}
+}
+
 // A session answer covers later requests, on other connections too.
 func TestInterceptSessionGrant(t *testing.T) {
 	h := newHarness(t, testPolicy)

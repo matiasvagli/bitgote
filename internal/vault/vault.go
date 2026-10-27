@@ -84,6 +84,9 @@ func (v *Vault) Put(s secret.Secret) error {
 	if err := checkSecret(s); err != nil {
 		return err
 	}
+	if err := v.checkRefs([]secret.Secret{s}); err != nil {
+		return err
+	}
 	v.secrets[s.Ref] = s
 	return nil
 }

@@ -1,8 +1,11 @@
 package vault
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
@@ -91,4 +94,44 @@ func TestAddNewClosed(t *testing.T) {
 	if _, err := v.AddNew([]secret.Secret{mustSecret(t, "p/e/NEW", testVal)}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("err = %v, want ErrClosed", err)
 	}
+}
+
+// With nothing new AddNew leaves the file alone: there's nothing to save.
+func TestAddNewAllKept(t *testing.T) {
+	path := testPath(t)
+	v := mustCreate(t, path)
+	mustPut(t, v, mustSecret(t, "p/e/KEPT", testVal))
+	mustSave(t, v)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := v.AddNew([]secret.Secret{mustSecret(t, "p/e/KEPT", testVal2)})
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("kept = %v, err = %v", kept, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("AddNew wrote the vault with nothing new (err %v)", err)
+	}
+}
+
+// CheckNew reads the secrets map while AddNew writes it; only the lock
+// keeps that safe, and only -race notices when it is missing.
+func TestCheckNewConcurrentAddNew(t *testing.T) {
+	v := mustCreate(t, testPath(t))
+	var wg sync.WaitGroup
+	for i := range 4 {
+		s := mustSecret(t, "p/e/S"+string(rune('A'+i)), testVal)
+		wg.Go(func() {
+			if _, err := v.AddNew([]secret.Secret{s}); err != nil {
+				t.Errorf("AddNew: %v", err)
+			}
+		})
+		wg.Go(func() {
+			if err := v.CheckNew([]secret.Secret{mustSecret(t, "p/e/OTHER", testVal2)}); err != nil {
+				t.Errorf("CheckNew: %v", err)
+			}
+		})
+	}
+	wg.Wait()
 }

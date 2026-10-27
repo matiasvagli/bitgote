@@ -16,4 +16,5 @@ var (
 	ErrInvalidSecret     = errors.New("invalid secret")
 	ErrInvalidSeal       = errors.New("invalid policy seal")
 	ErrClosed            = errors.New("vault is closed")
+	ErrRefHoldsValue     = errors.New("a reference would hold a value of the vault")
 )

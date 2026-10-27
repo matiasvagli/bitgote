@@ -189,8 +189,9 @@ func (s *Server) store(imp policy.Import, host string, entries []provider.Entry)
 			continue
 		case provider.Readable:
 		default:
+			// Not named: its value, if any, is not in the redactor yet.
 			return importReply{}, withStatus(http.StatusInternalServerError,
-				fmt.Errorf("%w: %s: %s: %v", ErrImportFailed, imp.Name, e.Name, e.State))
+				fmt.Errorf("%w: %s: a variable in state %v", ErrImportFailed, imp.Name, e.State))
 		}
 		sec, err := secret.New(imp.Ref(e.Name), e.Value, secret.OriginImported, now)
 		if err != nil {

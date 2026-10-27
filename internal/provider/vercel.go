@@ -50,7 +50,7 @@ func (l *targetList) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (s Vercel) fetch(ctx context.Context, do Doer) ([]Entry, error) {
+func (s Vercel) fetch(ctx context.Context, do Doer) ([]field, error) {
 	q := url.Values{"decrypt": {"true"}}
 	if s.Team != "" {
 		q.Set("teamId", s.Team)
@@ -86,40 +86,39 @@ func (s Vercel) fetch(ctx context.Context, do Doer) ([]Entry, error) {
 	case resp.Hidden > 0 && s.Target == "production":
 		return nil, fmt.Errorf("%w: %d production variables", ErrHidden, resp.Hidden)
 	}
-	var out []Entry
+	var out []field
 	for _, env := range *resp.Envs {
-		e, keep, err := s.entry(env)
-		if err != nil {
-			return nil, err
-		}
-		if keep {
-			out = append(out, e)
+		if f, keep := s.field(env); keep {
+			out = append(out, f)
 		}
 	}
 	return out, nil
 }
 
-// entry reads one variable, and says whether it belongs to the import.
-func (s Vercel) entry(env vercelEnv) (Entry, bool, error) {
+// field reads one variable, and says whether it belongs to the import.
+func (s Vercel) field(env vercelEnv) (field, bool) {
 	if env.GitBranch != "" || !slices.Contains(env.Target, s.Target) {
-		return Entry{}, false, nil
+		return field{}, false
 	}
 	switch env.Type {
 	case "system":
-		return Entry{}, false, nil
+		return field{}, false
 	case "sensitive", "secret":
-		return Entry{Name: env.Key, State: Unreadable}, true, nil
+		return field{name: env.Key, state: Unreadable}, true
 	case "encrypted":
 		if !env.Decrypted {
-			return Entry{Name: env.Key, State: Unreadable}, true, nil
+			return field{name: env.Key, state: Unreadable}, true
 		}
 	case "plain":
 	default:
-		return Entry{}, false, fmt.Errorf("%w: %s: unknown type", ErrBadResponse, quote(env.Key))
+		f := field{name: env.Key, err: fmt.Errorf("%w: unknown type", ErrBadResponse)}
+		if env.Value != nil {
+			f.value = *env.Value // still checked against the names
+		}
+		return f, true
 	}
 	if env.Value == nil {
-		return Entry{}, false, fmt.Errorf("%w: %s: no value", ErrBadResponse, quote(env.Key))
+		return field{name: env.Key, err: fmt.Errorf("%w: no value", ErrBadResponse)}, true
 	}
-	e, err := readable(env.Key, *env.Value)
-	return e, err == nil, err
+	return field{name: env.Key, state: Readable, value: *env.Value}, true
 }

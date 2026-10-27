@@ -84,7 +84,7 @@ func TestRailwaySystemVariables(t *testing.T) {
 	// that only contains RAILWAY_, is imported.
 	body := `{"data":{"variables":{
 		"RAILWAY_PROJECT_NAME":"sistemazona","RAILWAY_ENVIRONMENT":"production",
-		"RAILWAY_SERVICE_API_URL":"api.sistemazona.example","RAILWAY_SOMETHING_NEW":"fake-unknown-value",
+		"RAILWAY_SERVICE_API_URL":"api.sistemazona.example","RAILWAY_SOMETHING_NEW":"fake-unknown-value","RAILWAY_REPLICA_ID":"1",
 		"MY_RAILWAY_TOKEN":"fake-railway-token-1","railway_lower":"fake-lowercase-value",
 		"SECRET_KEY":"fake-django-secret-key-0123456789"}}}`
 	d := &fakeDoer{replies: []reply{okJSON(body)}}
@@ -96,6 +96,7 @@ func TestRailwaySystemVariables(t *testing.T) {
 		{"MY_RAILWAY_TOKEN", Readable, "fake-railway-token-1"},
 		{"RAILWAY_ENVIRONMENT", System, ""},
 		{"RAILWAY_PROJECT_NAME", System, ""},
+		{"RAILWAY_REPLICA_ID", System, ""}, // short, but still Railway's
 		{"RAILWAY_SERVICE_API_URL", System, ""},
 		{"RAILWAY_SOMETHING_NEW", System, ""},
 		{"SECRET_KEY", Readable, "fake-django-secret-key-0123456789"},

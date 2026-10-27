@@ -283,7 +283,7 @@ type stray struct{ url, host string }
 
 func (stray) Host() string { return "api.vercel.com" }
 func (stray) Auth() Auth   { return Auth{Header: "Authorization", Prefix: "Bearer "} }
-func (s stray) fetch(ctx context.Context, do Doer) ([]Entry, error) {
+func (s stray) fetch(ctx context.Context, do Doer) ([]field, error) {
 	r, err := newRequest(ctx, "GET", s.url, nil)
 	if err != nil {
 		return nil, err

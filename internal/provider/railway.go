@@ -41,7 +41,7 @@ func (Railway) Host() string { return railwayHost }
 // Auth is for a project token, which is scoped to one environment.
 func (Railway) Auth() Auth { return Auth{Header: "Project-Access-Token"} }
 
-func (s Railway) fetch(ctx context.Context, do Doer) ([]Entry, error) {
+func (s Railway) fetch(ctx context.Context, do Doer) ([]field, error) {
 	vars := map[string]string{"projectId": s.Project, "environmentId": s.Environment}
 	if s.Service != "" {
 		vars["serviceId"] = s.Service
@@ -74,47 +74,42 @@ func (s Railway) fetch(ctx context.Context, do Doer) ([]Entry, error) {
 	if err := json.Unmarshal(resp.Data, &data); err != nil {
 		return nil, fmt.Errorf("%w: invalid data", ErrBadResponse)
 	}
-	entries, err := stringMap(data.Variables)
+	fields, err := stringMap(data.Variables)
 	if err != nil {
 		return nil, err
 	}
-	for i, e := range entries {
-		if strings.HasPrefix(e.Name, railwaySystem) {
-			entries[i] = Entry{Name: e.Name, State: System}
+	for i, f := range fields {
+		if strings.HasPrefix(f.name, railwaySystem) {
+			fields[i].state = System
 		}
 	}
-	return entries, nil
+	return fields, nil
 }
 
-// stringMap reads a JSON object of strings. Unlike a Go map it finds a
-// repeated key, and rejects it before any variable is dropped.
-func stringMap(raw json.RawMessage) ([]Entry, error) {
+// stringMap reads a JSON object of strings. Unlike a Go map it keeps a
+// repeated key, for Fetch to reject before any variable is dropped.
+func stringMap(raw json.RawMessage) ([]field, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil, fmt.Errorf("%w: variables are not an object", ErrBadResponse)
 	}
-	var out []Entry
-	seen := make(map[string]bool)
+	var out []field
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
 			return nil, fmt.Errorf("%w: invalid variables", ErrBadResponse)
 		}
 		name := t.(string) // object keys are always strings
-		if seen[name] {
-			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, quote(name))
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("%w: invalid variables", ErrBadResponse)
 		}
-		seen[name] = true
-		t, err = dec.Token()
-		value, ok := t.(string)
-		if err != nil || !ok {
-			return nil, fmt.Errorf("%w: %s is not a string", ErrBadResponse, quote(name))
+		value, ok := v.(string)
+		f := field{name: name, state: Readable, value: value}
+		if !ok {
+			f.err = fmt.Errorf("%w: not a string", ErrBadResponse)
 		}
-		e, err := readable(name, value)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
+		out = append(out, f)
 	}
 	return out, nil
 }

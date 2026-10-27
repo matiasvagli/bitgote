@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -52,6 +53,36 @@ func TestImportNameIsAValue(t *testing.T) {
 			for _, e := range h.events.got() {
 				if e.Kind == EventImport || strings.Contains(strings.ToLower(e.Ref+e.Reason+e.Path), strings.ToLower(name)) {
 					t.Errorf("event %+v", e)
+				}
+			}
+		})
+	}
+}
+
+// A fetch that fails on a variable can't name it if its name holds a value
+// of the response: the redactor doesn't have those values yet.
+func TestImportFailureNameIsAValue(t *testing.T) {
+	const value = "imp_name_value_333"
+	upper := "X_" + strings.ToUpper(value)
+	for name, vars := range map[string]string{
+		"invalid name":  `"x-` + value + `":"fake-value-123","A":"` + value + `"`,
+		"not a string":  `"` + upper + `":1,"A":"` + value + `"`,
+		"duplicate key": `"` + upper + `":"fake-value-123","` + upper + `":"fake-value-456","A":"` + value + `"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newImportHarness(t)
+			h.approver.answers = []Answer{AnswerOnce}
+			h.setRespond(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"data":{"variables":{`+vars+`}}}`)
+			})
+			code, body := postImport(t, h, "rw")
+			if code != http.StatusBadGateway {
+				t.Fatalf("status = %d, body %q", code, body)
+			}
+			for what, s := range map[string]string{"reply": body, "events": fmt.Sprint(h.events.got())} {
+				if strings.Contains(strings.ToLower(s), value) {
+					t.Errorf("%s shows a value: %q", what, s)
 				}
 			}
 		})
@@ -205,6 +236,10 @@ func TestImportUnknownState(t *testing.T) {
 	_, err = h.srv.store(imp, railwayHost, []provider.Entry{{Name: "ODD", State: provider.State(99), Value: v}})
 	if !errors.Is(err, ErrImportFailed) {
 		t.Fatalf("err = %v, want %v", err, ErrImportFailed)
+	}
+	// Its value is not in the redactor yet, and its name could hold it.
+	if strings.Contains(err.Error(), "ODD") {
+		t.Errorf("err %q names the variable", err)
 	}
 	if len(h.vault) != before {
 		t.Error("an entry of unknown state was stored")

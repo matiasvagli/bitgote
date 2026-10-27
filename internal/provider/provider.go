@@ -2,8 +2,9 @@
 // to import. Each adapter is fixed code: its host, request and response
 // format are here, not in the policy and never from the agent.
 //
-// Values come back as secret.Value. Errors name variables but never carry
-// the provider's response, which holds values.
+// Values come back as secret.Value. Errors never carry the provider's
+// response, which holds values, and name a variable only when its name
+// holds none of them.
 package provider
 
 import (
@@ -19,7 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
@@ -81,15 +81,16 @@ type Auth struct {
 type Source interface {
 	Host() string
 	Auth() Auth
-	fetch(ctx context.Context, do Doer) ([]Entry, error)
+	fetch(ctx context.Context, do Doer) ([]field, error)
 }
 
 // Fetch reads every variable of src, applies rename (provider name to
-// NAME) and returns the entries sorted by name. A name that is not a valid
-// NAME, a rename that matches nothing and two entries with the same name
-// fail the whole fetch.
+// NAME) and returns the entries sorted by name. A variable the adapter
+// could not read, an invalid value, a name that is not a valid NAME, a
+// rename that matches nothing and two entries with the same name fail the
+// whole fetch.
 func Fetch(ctx context.Context, src Source, do Doer, rename map[string]string) ([]Entry, error) {
-	entries, err := src.fetch(ctx, func(r *http.Request) (*http.Response, error) {
+	fields, err := src.fetch(ctx, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme != "https" || r.URL.Host != src.Host() || r.Host != "" && r.Host != src.Host() {
 			return nil, fmt.Errorf("%w: request not to %s", ErrBadResponse, src.Host())
 		}
@@ -98,10 +99,21 @@ func Fetch(ctx context.Context, src Source, do Doer, rename map[string]string) (
 	if err != nil {
 		return nil, err
 	}
-	return names(entries, rename)
+	show := named(fields)
+	entries := make([]Entry, 0, len(fields))
+	for _, f := range fields {
+		e, err := f.entry()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", show(f.name), err)
+		}
+		entries = append(entries, e)
+	}
+	return names(entries, rename, show)
 }
 
-func names(entries []Entry, rename map[string]string) ([]Entry, error) {
+// names applies rename and checks the final names. show names a provider's
+// variable; the ones from the policy are the human's.
+func names(entries []Entry, rename map[string]string, show func(string) string) ([]Entry, error) {
 	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		seen[e.Name] = true
@@ -123,12 +135,12 @@ func names(entries []Entry, rename map[string]string) ([]Entry, error) {
 			}
 			e.Name = to
 		} else if err := secret.ValidateName(e.Name); err != nil {
-			return nil, fmt.Errorf("%w: %s: rename it in the policy", ErrBadName, quote(e.Name))
+			return nil, fmt.Errorf("%w: %s: rename it in the policy", ErrBadName, show(e.Name))
 		}
 		// Also finds a name the provider sent twice: one of the two values
 		// would be left unredacted.
 		if final[e.Name] {
-			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, e.Name)
+			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, show(e.Name))
 		}
 		final[e.Name] = true
 		out = append(out, e)
@@ -144,25 +156,6 @@ func quote(s string) string {
 		s = s[:128]
 	}
 	return strconv.QuoteToASCII(s)
-}
-
-// readable turns a provider value into an entry. A NUL or invalid UTF-8
-// refuses the import even in a short value: the response is not what the
-// adapter expects.
-func readable(name, raw string) (Entry, error) {
-	if !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 {
-		return Entry{}, fmt.Errorf("%w: %s: %w", ErrBadValue, quote(name), secret.ErrValueInvalid)
-	}
-	if len(raw) < secret.MinValueLen {
-		return Entry{Name: name, State: Short}, nil
-	}
-	b := []byte(raw)
-	v, err := secret.NewValue(b)
-	clear(b)
-	if err != nil {
-		return Entry{}, fmt.Errorf("%w: %s: %w", ErrBadValue, quote(name), err)
-	}
-	return Entry{Name: name, State: Readable, Value: v}, nil
 }
 
 // newRequest builds a request to the adapter's host. The proxy adds the

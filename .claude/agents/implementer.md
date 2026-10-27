@@ -7,7 +7,7 @@ description: >
   independientes en paralelo. Invocar SIEMPRE con paths completos, spec cerrado
   y las firmas de la API que tiene que usar en el prompt.
   NO usar para: internal/secret, internal/policy, internal/vault, internal/tty,
-  internal/redact, internal/proxy ni internal/provider (ni siquiera para tocar
+  internal/redact, internal/proxy, internal/provider ni internal/dotenv (ni siquiera para tocar
   una línea); nada que llame a Reveal(), que lea la passphrase o un valor, o
   que arme el entorno o argv de otro proceso con datos de la bóveda; permisos
   de archivos y rutas de la bóveda o del estado; cambios de seguridad o sus tests de regresión.

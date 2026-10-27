@@ -25,7 +25,7 @@ BitGoTe custodia secretos: un error acá filtra credenciales reales. Ante la dud
 
 ### Tests
 
-- Dominio y todo lo crítico para la seguridad (`secret`, `policy`, `vault`, `redact`, `proxy`): **test primero**.
+- Dominio y todo lo crítico para la seguridad (`secret`, `policy`, `vault`, `redact`, `proxy`, `dotenv`): **test primero**.
 - El test va al lado del código (`ref.go` / `ref_test.go`), table-driven y con el paquete estándar `testing`.
 - `make check` corre gofmt, `go vet`, `go test -race -tags bitgote_fastkdf`, `make test-kdf` (sin el tag) y `govulncheck`. Tiene que pasar antes de dar algo por terminado.
 
@@ -39,7 +39,7 @@ BitGoTe custodia secretos: un error acá filtra credenciales reales. Ante la dud
 ## Cómo trabajamos
 
 - Modo directo, sin modo profesor. Si Matías pide que le explique algo de Go, se explica.
-- Orquestación: lo crítico para la seguridad lo escribe el agente principal: `secret`, `policy`, `vault`, `tty`, `redact`, `proxy` y `provider`. **Eso no se delega.** Se puede delegar a un subagente `cli`, `audit`, tests repetitivos y documentación, siempre con revisión.
+- Orquestación: lo crítico para la seguridad lo escribe el agente principal: `secret`, `policy`, `vault`, `tty`, `redact`, `proxy`, `provider` y `dotenv`. **Eso no se delega.** Se puede delegar a un subagente `cli`, `audit`, tests repetitivos y documentación, siempre con revisión.
 - Revisión de cambios en lo crítico: mutation testing a mano (cada mutación de una línea tiene que romper un test). No se ofrece segunda opinión con otro modelo: Matías no la quiere.
 - No se commitea sin pedido. Los commits no llevan coautoría de Claude ni "Generated with Claude Code".
 
@@ -48,6 +48,6 @@ BitGoTe custodia secretos: un error acá filtra credenciales reales. Ante la dud
 Actuá como orquestador: analizá la arquitectura y planificá la división del trabajo antes de escribir código.
 
 - Delegá al agente `implementer` (`.claude/agents/implementer.md`) las tareas ya especificadas y autocontenidas en `internal/cli/`, `internal/audit/`, `cmd/bitgote/`, tests repetitivos y documentación. Invocalo siempre con paths completos, spec cerrado y las firmas de la API que tiene que usar. Rinde sobre todo con varias tareas independientes en paralelo.
-- **No delegues**: `internal/secret`, `policy`, `vault`, `tty`, `redact`, `proxy`, `provider`; en `cli`, lo que toca valores o la terminal (`proxy.go`, `approver.go`, `secret_set.go`, y el armado del entorno de `run`); permisos y rutas de la bóveda o del estado; fixes de seguridad y sus tests; trabajo iterativo sobre los mismos archivos; refactors que crucen paquetes; cualquier tarea donde el spec salga más largo que el código.
+- **No delegues**: `internal/secret`, `policy`, `vault`, `tty`, `redact`, `proxy`, `provider`, `dotenv`; en `cli`, lo que toca valores o la terminal (`proxy.go`, `approver.go`, `secret_set.go`, `secret_import_env.go`, y el armado del entorno de `run`); permisos y rutas de la bóveda o del estado; fixes de seguridad y sus tests; trabajo iterativo sobre los mismos archivos; refactors que crucen paquetes; cualquier tarea donde el spec salga más largo que el código.
 - Después de cada implementación (propia o delegada), pasala por el agente `reviewer` (`.claude/agents/reviewer.md`, solo lectura) antes de darla por buena. En lo crítico, además, mutation testing a mano. El `reviewer` corre con el mismo modelo que el orquestador (`model: inherit`), así que no cuenta como segunda opinión de otro modelo.
 - **Antes de delegar algo, decí qué se delega y qué no.**

@@ -59,6 +59,10 @@ func TestSecretSetNew(t *testing.T) {
 	if want := "Guardé app/prod/TOKEN. No se muestra.\n"; stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
+	// The human sees how much arrived, in characters (not bytes), never what.
+	if want := "✓ 24 caracteres recibidos\n"; term.out.String() != want {
+		t.Errorf("terminal = %q, want %q", term.out.String(), want)
+	}
 	for name, out := range map[string]string{"stdout": stdout.String(), "stderr": stderr.String(), "terminal": term.out.String()} {
 		if strings.Contains(out, setValue) {
 			t.Errorf("%s shows the value", name)
@@ -280,5 +284,19 @@ func TestSecretSetTerminalError(t *testing.T) {
 
 	if err := runSecretSet(a, []string{"app/prod/TOKEN"}); !errors.Is(err, tty.ErrCanceled) {
 		t.Fatalf("err = %v, want ErrCanceled", err)
+	}
+}
+
+// The count is of characters: "ñ" is one, though it takes two bytes.
+func TestSecretSetCountsCharacters(t *testing.T) {
+	testEnv(t)
+	seedVault(t, nil)
+	term := &fakeTerminal{hidden: [][]byte{[]byte(testPass), []byte("ñandú-token-0123456789")}}
+	a, _, _ := newTestApp(term)
+	if err := runSecretSet(a, []string{"app/prod/TOKEN"}); err != nil {
+		t.Fatalf("runSecretSet: %v", err)
+	}
+	if want := "✓ 22 caracteres recibidos\n"; term.out.String() != want {
+		t.Errorf("terminal = %q, want %q", term.out.String(), want)
 	}
 }

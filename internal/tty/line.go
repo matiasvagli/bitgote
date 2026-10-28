@@ -142,3 +142,32 @@ func parseChoice(answer []byte) Choice {
 	}
 	return ChoiceNo
 }
+
+// maxMask is how many stars mask shows: a long paste doesn't fill the screen
+// or wrap the line.
+const maxMask = 32
+
+// mask is the echo for what the human must not see: it turns what readLine
+// shows into one star per character, and lets its erasures through. What it
+// is given never reaches w.
+type mask struct {
+	w io.Writer
+	n int // characters in the line
+}
+
+func (m *mask) Write(b []byte) (int, error) {
+	if string(b) == "\b \b" {
+		if m.n > 0 {
+			if m.n <= maxMask {
+				m.w.Write(b)
+			}
+			m.n--
+		}
+		return len(b), nil
+	}
+	if m.n < maxMask {
+		m.w.Write([]byte{'*'})
+	}
+	m.n++
+	return len(b), nil
+}

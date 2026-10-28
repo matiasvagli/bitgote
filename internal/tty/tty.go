@@ -62,16 +62,17 @@ func (t *Terminal) Print(text string) error {
 	return err
 }
 
-// ReadHidden shows prompt and reads a line of at most limit bytes without
-// showing it, for the passphrase and secret values. The caller wipes the
-// returned buffer up to its capacity. See readLine for the errors.
+// ReadHidden shows prompt and reads a line of at most limit bytes, for the
+// passphrase and secret values. The screen gets a star per character, never
+// the line. The caller wipes the returned buffer up to its capacity. See
+// readLine for the errors.
 //
 // Pasting more than one line fails with ErrMultiline and the rest of the
 // paste is thrown away, so it doesn't reach the shell once bitgote exits.
 func (t *Terminal) ReadHidden(prompt string, limit int) ([]byte, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.ask(context.Background(), prompt, nil, limit)
+	return t.ask(context.Background(), prompt, &mask{w: t.f}, limit)
 }
 
 // Confirm asks question and reports whether the human answered "s", "si" or

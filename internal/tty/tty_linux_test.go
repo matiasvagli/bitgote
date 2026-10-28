@@ -156,14 +156,15 @@ func TestReadHidden(t *testing.T) {
 	tests := []struct {
 		name, keys string
 		want       string
+		shown      string // what the screen gets for the input: only stars
 		wantErr    error
 	}{
-		{name: "enter", keys: "sk-live-NOTREAL\r", want: "sk-live-NOTREAL"},
-		{name: "editing", keys: "sk-x\x7flive\r", want: "sk-live"},
-		{name: "ctrl-c", keys: "sk-li\x03", wantErr: ErrInterrupted},
+		{name: "enter", keys: "sk-live-NOTREAL\r", want: "sk-live-NOTREAL", shown: "***************"},
+		{name: "editing", keys: "sk-x\x7flive\r", want: "sk-live", shown: "****\b \b****"},
+		{name: "ctrl-c", keys: "sk-li\x03", wantErr: ErrInterrupted, shown: "*****"},
 		{name: "ctrl-d", keys: "\x04", wantErr: ErrCanceled},
-		{name: "arrow key", keys: "sk\x1b[Alive\r", wantErr: ErrInvalidInput},
-		{name: "too long", keys: "0123456789abcdefX\r", wantErr: ErrTooLong},
+		{name: "arrow key", keys: "sk\x1b[Alive\r", wantErr: ErrInvalidInput, shown: "********"},
+		{name: "too long", keys: "0123456789abcdefX\r", wantErr: ErrTooLong, shown: "****************"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,7 +184,7 @@ func TestReadHidden(t *testing.T) {
 			} else if a.err != nil || string(a.line) != tt.want {
 				t.Fatalf("ReadHidden = %q, %v; want %q", a.line, a.err, tt.want)
 			}
-			const want = "Passphrase: \r\n"
+			want := "Passphrase: " + tt.shown + "\r\n"
 			p.waitOutput(t, want)
 			if got := p.output(); got != want {
 				t.Fatalf("terminal shows %q, want %q: the input was echoed", got, want)

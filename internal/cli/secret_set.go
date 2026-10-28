@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
 	"github.com/matiasvagli/bitgote/internal/tty"
@@ -66,6 +67,10 @@ func runSecretSet(a *app, args []string) error {
 		defer clear(raw)
 		value, err := secret.NewValue(raw)
 		if err != nil {
+			return err
+		}
+		// So the human knows the paste arrived: the screen only shows stars.
+		if err := t.Print(fmt.Sprintf("✓ %d caracteres recibidos\n", utf8.RuneCount(raw))); err != nil {
 			return err
 		}
 

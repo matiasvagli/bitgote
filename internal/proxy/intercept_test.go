@@ -134,8 +134,8 @@ func TestInterceptHandshake(t *testing.T) {
 			// With verification off, what stops a bad hello is the proxy.
 			cfg := &tls.Config{ServerName: tt.sni, NextProtos: tt.protos, InsecureSkipVerify: tt.wantErr != nil}
 			tc, raw, err := h.handshake(t, cfg)
-			if got := h.net.got(); !slices.Equal(got, []string{secretIP}) {
-				t.Errorf("dials = %v, want the one at CONNECT", got)
+			if got := h.net.got(); len(got) != 0 {
+				t.Errorf("dials = %v, want none before a request", got)
 			}
 			if tt.wantErr != nil {
 				if err == nil {
@@ -202,31 +202,65 @@ func TestInterceptHelloDeadline(t *testing.T) {
 	}
 }
 
+// An address that is not public is refused at the CONNECT, without connecting.
 func TestInterceptDial(t *testing.T) {
-	tests := []struct {
-		name    string
-		addr    string
-		fail    []string
-		want    int
-		wantErr string
-	}{
-		{name: "resolves to loopback", addr: "127.0.0.1", want: http.StatusForbidden, wantErr: ErrBlockedAddr.Error()},
-		{name: "dial fails", addr: "93.184.215.15", fail: []string{"93.184.215.15:443"}, want: http.StatusBadGateway},
+	h := newHarness(t, testPolicy)
+	h.res.addrs["api.secret.com"] = addrs("127.0.0.1")
+	resp, _ := h.send(t, connectReq("api.secret.com:443", goodAuth))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusForbidden)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, testPolicy)
-			h.res.addrs["api.secret.com"] = addrs(tt.addr)
-			h.net.fail = tt.fail
-			resp, _ := h.send(t, connectReq("api.secret.com:443", goodAuth))
-			if resp.StatusCode != tt.want {
-				t.Fatalf("status = %d, want %d", resp.StatusCode, tt.want)
-			}
-			e := lastEvent(t, h)
-			if e.Kind != EventDenied || e.Host != "api.secret.com" || !strings.Contains(e.Reason, tt.wantErr) {
-				t.Errorf("event = %+v", e)
-			}
-		})
+	e := lastEvent(t, h)
+	if e.Kind != EventDenied || e.Host != "api.secret.com" || !strings.Contains(e.Reason, ErrBlockedAddr.Error()) {
+		t.Errorf("event = %+v", e)
+	}
+	if d := h.net.got(); len(d) != 0 {
+		t.Errorf("dials = %v, want none", d)
+	}
+}
+
+// The connection to the host opens when the request is sent, not at the
+// CONNECT: a human who takes a while to answer must not find it closed by
+// the host for being idle.
+func TestInterceptDialsOnRequest(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	a := dialAgent(t, h)
+	if d := h.net.got(); len(d) != 0 {
+		t.Fatalf("dials after the handshake = %v, want none", d)
+	}
+	if resp, body := a.do(t, rawReq("GET", "/public/x", "")); resp.StatusCode != http.StatusOK || body != "hola" {
+		t.Fatalf("response = %d %q, want 200 hola", resp.StatusCode, body)
+	}
+	if d := h.net.got(); len(d) != 1 || d[0] != secretIP {
+		t.Errorf("dials = %v, want [%s]", d, secretIP)
+	}
+}
+
+// A request the policy rejects never opens a connection to the host.
+func TestInterceptDeniedDoesNotDial(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	a := dialAgent(t, h)
+	resp, body := a.do(t, rawReq("GET", "/no/such/path", ""))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 (body %q)", resp.StatusCode, body)
+	}
+	if d := h.net.got(); len(d) != 0 {
+		t.Errorf("dials = %v, want none", d)
+	}
+}
+
+// A host that can't be reached shows up as a 502 on the request.
+func TestInterceptDialFails(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	h.net.fail = []string{"93.184.215.15:443"}
+	a := dialAgent(t, h)
+	resp, body := a.do(t, rawReq("GET", "/public/x", ""))
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (body %q)", resp.StatusCode, body)
+	}
+	e := lastEvent(t, h)
+	if e.Kind != EventDenied || e.Host != "api.secret.com" || !strings.Contains(e.Reason, ErrUpstream.Error()) {
+		t.Errorf("event = %+v", e)
 	}
 }
 
@@ -337,7 +371,7 @@ func TestInterceptKeepAlive(t *testing.T) {
 		a.do(t, rawReq("GET", "/public/x", ""))
 	}
 	if got := h.net.got(); len(got) != 1 {
-		t.Fatalf("dials = %v, want the CONNECT's connection reused", got)
+		t.Fatalf("dials = %v, want the first request's connection reused", got)
 	}
 	h.setRespond(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Connection", "close")
@@ -355,7 +389,8 @@ func TestInterceptKeepAlive(t *testing.T) {
 	if got := h.net.got(); !slices.Equal(got, []string{secretIP, secretIP}) {
 		t.Errorf("dials = %v, want a second one", got)
 	}
-	if got := h.res.got(); len(got) != 2 {
-		t.Errorf("lookups = %v, want a second one", got)
+	// One lookup at CONNECT, one per connection.
+	if got := h.res.got(); len(got) != 3 {
+		t.Errorf("lookups = %v, want 3", got)
 	}
 }

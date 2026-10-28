@@ -71,25 +71,49 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request, host string, lis
 func (s *Server) open(w http.ResponseWriter, r *http.Request, host string, listed bool) (up, conn net.Conn, brw *bufio.ReadWriter, ok bool) {
 	up, err := s.dial.DialContext(r.Context(), host, listed)
 	if err != nil {
-		code := http.StatusBadGateway
-		if errors.Is(err, ErrBlockedAddr) {
-			code = http.StatusForbidden
-		}
-		s.deny(w, host, code, err)
+		s.denyDial(w, host, err)
 		return nil, nil, nil, false
 	}
-	conn, brw, err = http.NewResponseController(w).Hijack()
-	if err != nil {
+	if conn, brw, ok = s.takeOver(w, host); !ok {
 		up.Close()
-		s.deny(w, host, http.StatusInternalServerError, err)
-		return nil, nil, nil, false
-	}
-	if !s.track(conn) {
-		up.Close()
-		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: ErrClosed.Error()})
 		return nil, nil, nil, false
 	}
 	return up, conn, brw, true
+}
+
+// openLazy is open without the connection to host: it only checks the
+// addresses. The caller dials when it has something to send, so a human
+// who takes a while to answer doesn't find the connection closed by the
+// host for being idle.
+func (s *Server) openLazy(w http.ResponseWriter, r *http.Request, host string, listed bool) (conn net.Conn, brw *bufio.ReadWriter, ok bool) {
+	if err := s.dial.Check(r.Context(), host, listed); err != nil {
+		s.denyDial(w, host, err)
+		return nil, nil, false
+	}
+	return s.takeOver(w, host)
+}
+
+// denyDial answers the CONNECT for a host that can't be reached.
+func (s *Server) denyDial(w http.ResponseWriter, host string, err error) {
+	code := http.StatusBadGateway
+	if errors.Is(err, ErrBlockedAddr) {
+		code = http.StatusForbidden
+	}
+	s.deny(w, host, code, err)
+}
+
+// takeOver hijacks the client's connection and tracks it.
+func (s *Server) takeOver(w http.ResponseWriter, host string) (conn net.Conn, brw *bufio.ReadWriter, ok bool) {
+	conn, brw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		s.deny(w, host, http.StatusInternalServerError, err)
+		return nil, nil, false
+	}
+	if !s.track(conn) {
+		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: ErrClosed.Error()})
+		return nil, nil, false
+	}
+	return conn, brw, true
 }
 
 // readHello answers the CONNECT and reads the client's hello, which has to

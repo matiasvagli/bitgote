@@ -38,29 +38,46 @@ func newDialer() *dialer {
 // the host; only then may an IP literal be local. A name never may: it is
 // how DNS rebinding reaches the local network.
 func (d *dialer) DialContext(ctx context.Context, host string, listed bool) (net.Conn, error) {
+	addrs, port, err := d.resolve(ctx, host, listed)
+	if err != nil {
+		return nil, err
+	}
+	return d.connect(ctx, host, addrs, port)
+}
+
+// Check does what DialContext does before connecting: it resolves host and
+// rejects it if any address is not allowed. Each later DialContext checks
+// again, so a Check is not a pass for the connection.
+func (d *dialer) Check(ctx context.Context, host string, listed bool) error {
+	_, _, err := d.resolve(ctx, host, listed)
+	return err
+}
+
+// resolve returns the addresses of host and its port, all checked.
+func (d *dialer) resolve(ctx context.Context, host string, listed bool) ([]netip.Addr, uint16, error) {
 	name, port, err := splitHost(host)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", host, err)
+		return nil, 0, fmt.Errorf("%s: %w", host, err)
 	}
 	if a, err := netip.ParseAddr(name); err == nil {
 		if err := checkAddr(a, listed); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		return d.connect(ctx, host, []netip.Addr{a}, port)
+		return []netip.Addr{a}, port, nil
 	}
 	addrs, err := d.resolver.LookupNetIP(ctx, "ip", name)
 	if err != nil {
-		return nil, fmt.Errorf("resolve %s: %w", name, err)
+		return nil, 0, fmt.Errorf("resolve %s: %w", name, err)
 	}
 	if len(addrs) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrNoAddress, name)
+		return nil, 0, fmt.Errorf("%w: %s", ErrNoAddress, name)
 	}
 	for _, a := range addrs {
 		if err := checkAddr(a, false); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			return nil, 0, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	return d.connect(ctx, host, addrs, port)
+	return addrs, port, nil
 }
 
 func (d *dialer) connect(ctx context.Context, host string, addrs []netip.Addr, port uint16) (net.Conn, error) {

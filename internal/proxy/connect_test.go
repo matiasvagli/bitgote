@@ -140,8 +140,10 @@ func TestProxyConnect(t *testing.T) {
 			wantLooks: []string{"ip rebind.example.com"}, wantHost: "rebind.example.com", wantErr: ErrBlockedAddr},
 		{name: "dial fails", target: "example.com:443", fail: []string{"93.184.215.14:443"}, want: http.StatusBadGateway,
 			wantLooks: []string{"ip example.com"}, wantDials: []string{"tcp 93.184.215.14:443"}, wantHost: "example.com"},
+		// An intercepted host is only checked at CONNECT; the connection
+		// is opened with the first approved request.
 		{name: "secret host", target: "api.secret.com:443", want: http.StatusOK,
-			wantLooks: []string{"ip api.secret.com"}, wantDials: []string{secretIP}},
+			wantLooks: []string{"ip api.secret.com"}},
 		// The human is asked before the name is looked up: a lookup can
 		// already carry data out.
 		{name: "ask, no", policy: askPolicy, target: "ask.secret.com:443", want: http.StatusForbidden,

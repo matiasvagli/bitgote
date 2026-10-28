@@ -10,30 +10,24 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/matiasvagli/bitgote/internal/secret"
 )
 
 // upstream sends the requests of one intercepted connection to its host.
-// The first request uses the connection the CONNECT opened; later ones dial
-// again, through the same address checks. listed is passed to the dialer.
+// Nothing is dialed until a request is approved and sent; every connection
+// goes through the address checks. listed is passed to the dialer.
 type upstream struct {
-	t     *http.Transport
-	mu    sync.Mutex
-	first net.Conn
+	t *http.Transport
 }
 
-func (s *Server) newUpstream(host string, first net.Conn, listed bool) *upstream {
-	u := &upstream{first: first}
+func (s *Server) newUpstream(host string, listed bool) *upstream {
+	u := &upstream{}
 	protos := new(http.Protocols)
 	protos.SetHTTP1(true)
 	u.t = &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			if c := u.take(); c != nil {
-				return c, nil
-			}
 			return s.dial.DialContext(ctx, host, listed)
 		},
 		TLSClientConfig:     &tls.Config{RootCAs: s.upstreamRoots, MinVersion: tls.VersionTLS12},
@@ -45,20 +39,7 @@ func (s *Server) newUpstream(host string, first net.Conn, listed bool) *upstream
 	return u
 }
 
-func (u *upstream) take() net.Conn {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	c := u.first
-	u.first = nil
-	return c
-}
-
-func (u *upstream) close() {
-	u.t.CloseIdleConnections()
-	if c := u.take(); c != nil {
-		c.Close()
-	}
-}
+func (u *upstream) close() { u.t.CloseIdleConnections() }
 
 // upstreamTimeout caps the upstream's whole answer, headers and body.
 const upstreamTimeout = 2 * time.Minute
@@ -127,6 +108,10 @@ func (s *Server) forward(w http.ResponseWriter, u *upstream, out *http.Request, 
 func upstreamErr(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return withStatus(http.StatusGatewayTimeout, ErrUpstreamSlow)
+	}
+	if errors.Is(err, ErrBlockedAddr) {
+		// The name resolved to an address that isn't allowed, as at CONNECT.
+		return withStatus(http.StatusForbidden, err)
 	}
 	return withStatus(http.StatusBadGateway, fmt.Errorf("%w: %v", ErrUpstream, err))
 }

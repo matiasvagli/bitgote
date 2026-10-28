@@ -115,7 +115,7 @@ func (s *Server) runImport(r *http.Request) (importReply, error) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), importTimeout)
 	defer cancel()
-	u := s.newUpstream(src.Host(), nil, false)
+	u := s.newUpstream(src.Host(), false)
 	defer u.close()
 	entries, err := provider.Fetch(ctx, src, s.importDoer(u, src, token.Value), imp.Rename)
 	if err != nil {

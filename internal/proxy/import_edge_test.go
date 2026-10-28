@@ -92,7 +92,7 @@ func TestImportFailureNameIsAValue(t *testing.T) {
 func TestImportDoerRefuses(t *testing.T) {
 	h := newImportHarness(t)
 	src := provider.Railway{Project: "p1", Environment: "e1"}
-	u := h.srv.newUpstream(src.Host(), nil, false)
+	u := h.srv.newUpstream(src.Host(), false)
 	defer u.close()
 	value := func(s string) secret.Value {
 		v, err := secret.NewValue([]byte(s))

@@ -25,7 +25,7 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 		s.deny(w, host, http.StatusInternalServerError, err)
 		return
 	}
-	up, conn, brw, ok := s.open(w, r, host, true)
+	conn, brw, ok := s.openLazy(w, r, host, true)
 	if !ok {
 		return
 	}
@@ -34,11 +34,10 @@ func (s *Server) intercept(w http.ResponseWriter, r *http.Request, host string) 
 	if err != nil {
 		s.events.Record(Event{Kind: EventDenied, Host: host, Reason: err.Error()})
 		conn.Close()
-		up.Close()
 		return
 	}
 	s.events.Record(Event{Kind: EventIntercept, Host: host})
-	u := s.newUpstream(host, up, true)
+	u := s.newUpstream(host, true)
 	defer u.close()
 	serveTLS(s.ctx, tc, &interceptor{s: s, host: host, up: u})
 }

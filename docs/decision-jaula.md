@@ -1,9 +1,11 @@
 # Lanzar el agente en una jaula
 
-Estado: **decidido el 2026-10-28** y validado con una prueba descartable (datos
-falsos, sin la bóveda real). Sin implementación todavía. Reemplaza el
-aislamiento por usuario de la fase 5b (`bitgote-agent`) y la parte de
-aislamiento de [`arranque-agentes.md`](arranque-agentes.md).
+Estado: **decidido el 2026-10-28**. Jaula y login persistente de Claude validados
+con el spike original. El experimento de PTY con proxy y bóveda reales de prueba
+está implementado en [`experiments/ptyapproval`](../experiments/ptyapproval/README.md).
+Todavía no está integrado en la CLI: `run` sigue usando la fase 5b
+(`bitgote-agent`). Esta decisión reemplaza el diseño de aislamiento de esa fase
+y de [`arranque-agentes.md`](arranque-agentes.md).
 
 ## Por qué cambiamos de rumbo
 
@@ -55,6 +57,36 @@ agente en la misma terminal.
   real la lee solo BitGoTe.
 - **Un perfil chico por agente, como datos:** comando, hosts que necesita y
   qué se copia al abrir. El núcleo no tiene código por proveedor.
+
+### Interfaz mínima acordada, todavía pendiente
+
+Preparar el proyecto y aprobar la política se hace **fuera** de la jaula.
+Después se trabaja adentro con un solo comando:
+
+```sh
+cd mi-proyecto
+bitgote init --agent codex
+bitgote policy approve
+bitgote run                  # recuerda el agente
+bitgote run claude           # elige otro agente
+```
+
+- `init --agent` propone los hosts del agente en la política; no los aprueba ni
+  amplía permisos en silencio. Si ya hay bóveda y política, debe reutilizarlas.
+  Hoy `init` se niega si existe la bóveda: eso todavía hay que cambiarlo.
+- No se agrega `new` ni un registro global de proyectos y rutas para esta
+  primera entrega. Se usa la carpeta actual y su `bitgote.yaml`.
+- El home persistente es **por agente**, no por proyecto y agente: un login
+  sirve entre proyectos. Eso comparte también las charlas y el contexto entre
+  esos proyectos; no se promete aislamiento de historiales ni que estén libres
+  de cualquier dato sensible que el cliente haya visto.
+- Las skills propias de BitGoTe se vuelven a colocar en cada sesión desde una
+  fuente confiable: el agente puede haber modificado su copia. Las skills
+  explican cómo operar; la política sellada autoriza.
+- El nombre corto (`bt`, provisional) forma parte de **la instalación del
+  producto para quien lo descargue**. No es un alias personal en `.zshrc` o
+  `.bashrc`. El instalador podría entregar ambos nombres del mismo ejecutable,
+  sin modificar los archivos de inicio de la shell. Aún no está implementado.
 
 ### La frontera, dicha claramente
 
@@ -179,13 +211,49 @@ siempre, sin jaula y en la misma carpeta, y solo se notaba por el modelo. El
 comando final tiene que dejar claro que estás adentro, por ejemplo con el
 título de la terminal o una línea fija.
 
-## Qué falta antes de codear
+## Experimento de aprobación en la misma terminal
 
-1. Codex y Gemini de verdad adentro: login, una tarea, salir y volver.
-2. El proxy real de BitGoTe con una bóveda de prueba, a través del puente.
-3. La pty en el medio: una aprobación con el agente corriendo, y que el agente
-   redibuje bien después.
-4. OSC 52, y los hooks de git de solo lectura.
-5. Recién ahí, proponer el árbol de archivos y reescribir `internal/isolate`.
-   La 5b (`setup`, sudoers, nftables, ACL) se saca cuando la jaula la
-   reemplace, no antes.
+El 28/10 se agregó `experiments/ptyapproval`, aislado por el build tag
+`bitgote_ptyprobe`: no entra en el binario normal ni cambia la CLI actual.
+Tiene un agente sintético con PTY propio dentro de bubblewrap, un puente TCP
+interno hacia un socket Unix y los paquetes reales `proxy`, `vault`, `policy`,
+`audit` y `tty`. La bóveda, la passphrase y el valor son de prueba; no usa
+cuentas de modelos ni servicios externos.
+
+Los tests comprueban:
+
+- Durante una aprobación, el puente deja de leer el teclado humano y de
+  mostrar salida del agente; la pregunta la responde solo `internal/tty`.
+- Permitir hace llegar el valor ficticio al upstream TLS autorizado y devuelve
+  `[BITGOTE:REDACTED]` al agente. Denegar o cancelar no llama al upstream.
+- El agente continúa leyendo su `/dev/tty` y produciendo salida mientras espera:
+  ni recibe la respuesta humana ni contamina la pregunta.
+- Al volver se emite `SIGWINCH` al grupo de la terminal del agente, y el agente
+  sintético confirma que recibió la señal. Esto **no prueba** el redibujado de
+  Claude o Codex reales.
+- Un agente que deja de leer no bloquea para siempre el puente: la escritura
+  tiene un plazo y la sesión se cierra ante el error.
+
+Pasaron los tests con `-race`, `go vet` del experimento y `make check` del repo.
+Se hicieron tres mutaciones de una línea y los tests fallaron al quitar la
+pausa, invertir la aprobación y omitir `SIGWINCH`. Después se restauró el código
+y se ejecutaron otra vez los tests.
+
+Matías ejecutó también el binario de prueba en su terminal y mostró el resultado
+`RESPUESTA:200 [BITGOTE:REDACTED]`. Las líneas `SALIDA-NO-CONFIABLE` son ruido
+intencional del agente sintético; se puede acumular mientras la pantalla está
+pausada y aparecer al reanudar. No es la interfaz final de producto.
+
+## Siguiente sesión
+
+1. Probar el redibujado de Claude y Codex reales al devolverles la terminal.
+2. Codex y Gemini adentro: login, una tarea, salir y volver. Se verificó que
+   Codex instalado admite `login --device-auth`; aún no se completó ese login
+   dentro de esta jaula. El código de dispositivo evita depender del callback
+   de localhost, pero debe estar habilitado en la cuenta o workspace.
+3. Probar OSC 52 y los hooks/config de git de solo lectura. Mantener las reglas
+   de rutas, `os.Root`, lock por home y búsqueda de `.env` de los matices.
+4. Proponer el árbol de archivos de la implementación y reemplazar
+   `internal/isolate`. Lo crítico va con tests primero y mutaciones a mano.
+5. Integrar `init --agent`, `run` y el nombre corto en la instalación del
+   producto. Retirar la 5b cuando la jaula la reemplace, no antes.

@@ -6,6 +6,8 @@ BitGoTe controla los secretos, el tráfico saliente y (en el siguiente release) 
 
 > **Estado: en desarrollo.** Están hechos y testeados el dominio, la bóveda, el proxy y la CLI (`init`, `secret`, `policy`, `proxy`, `run`, `setup`), y el flujo completo se probó con `curl` contra un servidor TLS local. El aislamiento por usuario (fase 5b) se probó a mano con la red real. La importación de variables de Railway y Vercel (fase 6) está implementada y con tests, pero todavía no se probó contra los proveedores reales. Faltan las pruebas de seguridad de punta a punta y la prueba real rotando las variables de Sistema Zona. Este README dice qué hay, qué falta y qué va a haber, sin adelantar nada.
 
+**Próximo aislamiento:** se decidió reemplazar el usuario separado por una jaula de bubblewrap. El spike original validó Claude con login persistente; el [experimento de PTY](experiments/ptyapproval/README.md) prueba aprobaciones en la misma terminal con el proxy y una bóveda reales de prueba, usando un agente sintético. Todavía no está integrado en `run`. Estado, interfaz acordada y pendientes: [decisión de la jaula](docs/decision-jaula.md).
+
 ## El problema
 
 Un agente con acceso a tu máquina y a la red puede, por una alucinación o por una inyección de prompt escondida en una página, un issue o un archivo:

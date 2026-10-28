@@ -4,6 +4,12 @@ Fecha: 23/10/2026. Reemplaza el plan de adaptadores por proveedor de `vision.md`
 
 Actualizado el 24/10/2026: BitGoTe se define como firewall local para agentes, con cuatro pilares. El release `v0.1` cubre los pilares 1 y 2 (secretos y control de salida de red); los pilares 3 y 4 son el siguiente release.
 
+Actualizado el 28/10/2026: el reemplazo del aislamiento por usuario de la fase 5b
+se define en [`decision-jaula.md`](decision-jaula.md). Existe un experimento
+optativo de aprobación en la misma terminal con bubblewrap, proxy y bóveda de
+prueba; la CLI mantiene todavía la 5b. Ese documento registra las pruebas y el
+orden de integración, incluido `init --agent` y el nombre corto del instalador.
+
 ## 1. Qué es y qué protege
 
 BitGoTe es un firewall local de ejecución para agentes de IA (Claude Code, Cursor, Codex, scripts con MCP). Es la capa de control entre el agente y el mundo real: red, secretos, bases de datos y archivos. Se organiza en cuatro pilares, partes del mismo motor:

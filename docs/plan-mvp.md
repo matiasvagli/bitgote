@@ -229,6 +229,8 @@ Pilar 2. El formato de la política está en la sección 3 ("Red").
 
 ### Aislamiento en la fase 5b
 
+**Decisión del 2026-10-28:** este aislamiento se va a reemplazar por una jaula de bubblewrap con el mismo usuario, lanzada con un solo comando (ver [`decision-jaula.md`](decision-jaula.md)). Lo que sigue describe lo que está implementado hoy y vale hasta que la jaula lo reemplace.
+
 Sin esto, el control de salida es cooperativo: el agente corre con el usuario del humano, abre otra terminal o un socket directo y sale sin pasar por el proxy, y además lee `vault.age` y `~/.ssh`. Un daemon no lo arregla: el problema es el usuario, no el proceso. La 5b adelanta la parte de usuario separado y red del pilar 4; Landlock y seccomp siguen afuera.
 
 - **Usuario `bitgote-agent`.** Sin contraseña (`passwd --lock`), sin sudo, con su propio home en 0700 (`useradd` lo crea con el umask de la distribución, que suele dar 0755) y sin ningún grupo en común con el humano. El home del humano pasa a `o-rwx`: con el grupo cerrado para el agente, 0750 o 0700 alcanzan para que no lea `vault.age`, `~/.ssh` ni `~/.aws`.

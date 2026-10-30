@@ -16,7 +16,7 @@ type Answer int
 const (
 	AnswerNo      Answer = iota
 	AnswerOnce           // [s]í, this request or connection only
-	AnswerSession        // [t]oda la sesión, for this secret on this host, or for this host
+	AnswerSession        // [t]oda la sesión, for this ref, host, method and path, or for this host
 )
 
 // String names the answer for the audit log.
@@ -62,9 +62,13 @@ type ImportPrompt struct {
 	Host   string
 }
 
+// grant is what a session answer covers: exactly what the human was shown,
+// so a yes to GET /v1 doesn't let the same secret go to DELETE /v1/x.
 type grant struct {
-	ref  secret.Ref
-	host string
+	ref    secret.Ref
+	host   string
+	method string
+	path   string
 }
 
 // approvals remembers the session answers and records every answer.
@@ -124,7 +128,7 @@ func notApproved(sentinel error, what string, err error) error {
 // approve returns nil if the human allows p, now or earlier in the
 // session. Anything but ApprovalSession is asked every time.
 func (a *approvals) approve(ctx context.Context, p SecretPrompt, how policy.Approval) error {
-	g := grant{ref: p.Ref, host: p.Host}
+	g := grant{ref: p.Ref, host: p.Host, method: p.Method, path: p.Path}
 	p.Always = how != policy.ApprovalSession
 	if !p.Always && a.granted(g) {
 		return nil

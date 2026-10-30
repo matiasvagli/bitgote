@@ -142,6 +142,10 @@ func TestApprovals(t *testing.T) {
 	use := func(r secret.Ref, host string) SecretPrompt {
 		return SecretPrompt{Ref: r, Host: host, Method: "GET", Path: "/v1"}
 	}
+	with := func(p SecretPrompt, method, path string) SecretPrompt {
+		p.Method, p.Path = method, path
+		return p
+	}
 	tests := []struct {
 		name    string
 		answers []Answer
@@ -182,6 +186,16 @@ func TestApprovals(t *testing.T) {
 			calls: []secretCall{
 				{p: use(token, "api.secret.com"), how: policy.ApprovalSession, ok: true, asks: true, reason: "session"},
 				{p: use(other, "api.secret.com"), how: policy.ApprovalSession, asks: true, reason: "no"},
+			}},
+		{name: "grant is per method", answers: []Answer{AnswerSession},
+			calls: []secretCall{
+				{p: use(token, "api.secret.com"), how: policy.ApprovalSession, ok: true, asks: true, reason: "session"},
+				{p: with(use(token, "api.secret.com"), "DELETE", "/v1"), how: policy.ApprovalSession, asks: true, reason: "no"},
+			}},
+		{name: "grant is per path", answers: []Answer{AnswerSession},
+			calls: []secretCall{
+				{p: use(token, "api.secret.com"), how: policy.ApprovalSession, ok: true, asks: true, reason: "session"},
+				{p: with(use(token, "api.secret.com"), "GET", "/v1/admin"), how: policy.ApprovalSession, asks: true, reason: "no"},
 			}},
 		{name: "no", answers: []Answer{AnswerNo},
 			calls: []secretCall{{p: use(token, "api.secret.com"), how: policy.ApprovalSession, asks: true, reason: "no"}}},

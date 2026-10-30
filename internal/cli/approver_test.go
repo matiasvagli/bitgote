@@ -74,7 +74,7 @@ func TestApproverQuestions(t *testing.T) {
 				_, err := a.ApproveSecret(context.Background(), p)
 				return err
 			},
-			contains: []string{"zona/prod/TOKEN", "POST", "api.example.com/v1/deploy", "[t]oda la sesión"},
+			contains: []string{"zona/prod/TOKEN", "POST", "api.example.com/v1/deploy", "[t]oda la sesión para este método y ruta"},
 		},
 		{
 			name: "secret always",

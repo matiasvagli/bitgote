@@ -17,7 +17,7 @@ type ttyApprover struct {
 }
 
 func (a ttyApprover) ApproveSecret(ctx context.Context, p proxy.SecretPrompt) (proxy.Answer, error) {
-	options := "[s]í una vez / [t]oda la sesión / [n]o"
+	options := "[s]í una vez / [t]oda la sesión para este método y ruta / [n]o"
 	if p.Always {
 		options = "[s]í / [n]o"
 	}

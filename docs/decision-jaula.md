@@ -83,10 +83,14 @@ bitgote run claude           # elige otro agente
 - Las skills propias de BitGoTe se vuelven a colocar en cada sesión desde una
   fuente confiable: el agente puede haber modificado su copia. Las skills
   explican cómo operar; la política sellada autoriza.
-- El nombre corto (`bt`, provisional) forma parte de **la instalación del
-  producto para quien lo descargue**. No es un alias personal en `.zshrc` o
-  `.bashrc`. El instalador podría entregar ambos nombres del mismo ejecutable,
-  sin modificar los archivos de inicio de la shell. Aún no está implementado.
+- El nombre corto, `btg`, forma parte de **la instalación del producto para
+  quien lo descargue**. No es un alias personal en `.zshrc` o `.bashrc`.
+  `make install` deja `btg` como enlace a `bitgote` en la misma carpeta, sin
+  tocar los archivos de inicio de la shell. Si ya hay un `btg` que no es ese
+  enlace, no lo pisa: avisa y sigue sin nombre corto. `make uninstall` solo
+  borra el enlace si es el nuestro. (al 30/10/2026, `btg` no lo usa ningún paquete conocido:
+  lo más parecido es un cliente de BitTorrent abandonado, que instala `btgcli`
+  y no `btg`.)
 
 ### La frontera, dicha claramente
 
@@ -255,5 +259,5 @@ pausada y aparecer al reanudar. No es la interfaz final de producto.
    de rutas, `os.Root`, lock por home y búsqueda de `.env` de los matices.
 4. Proponer el árbol de archivos de la implementación y reemplazar
    `internal/isolate`. Lo crítico va con tests primero y mutaciones a mano.
-5. Integrar `init --agent`, `run` y el nombre corto en la instalación del
-   producto. Retirar la 5b cuando la jaula la reemplace, no antes.
+5. Integrar `init --agent` y `run` en la instalación del producto (el nombre
+   corto ya está). Retirar la 5b cuando la jaula la reemplace, no antes.

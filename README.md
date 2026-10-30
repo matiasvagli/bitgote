@@ -145,7 +145,7 @@ El costo: el agente es otro usuario y tiene su propio login (`claude` se loguea 
 ```
 bitgote setup --undo --workspace /srv/sistemazona > undo.sh   # los mismos --workspace que le diste a setup
 sh undo.sh                                                     # se puede correr de nuevo si se cortó a mitad
-make uninstall                                                 # el binario
+make uninstall                                                 # el binario y el nombre corto
 ```
 
 Saca el sudoers, vence la cuenta del agente (cron y at no lo lanzan más) y mata sus procesos, le pasa a tu usuario los archivos que el agente creó en las carpetas de trabajo y les saca las ACL, y borra `/var/lib/bitgote`, el usuario `bitgote-agent` con su home y, al final, la regla de nftables con su unidad. Si un `setfacl` falla, en esa carpeta hay archivos que no son tuyos (de docker o de `sudo make`): la salida dice cómo listarlos. Sin `--workspace`, las ACL quedan y los archivos del agente quedan a nombre de un UID que hereda el próximo usuario que se cree. **No toca tu bóveda, tu registro de auditoría ni el modo de tu carpeta personal**: los comandos para eso salen comentados, para que decidas vos.
@@ -322,7 +322,7 @@ make check     # gofmt, vet, tests con -race, test-kdf y govulncheck
 make test      # tests con el tag bitgote_fastkdf (scrypt barato, solo para tests)
 make test-kdf  # sin el tag: el factor real de la bóveda y que un binario con el tag no arranque
 make build     # bin/bitgote
-make install   # a /usr/local/bin, que es de root: el agente no puede reemplazar el binario
+make install   # a /usr/local/bin, que es de root: el agente no puede reemplazar el binario; btg es el nombre corto
 ```
 
 Dependencias, solo tres: `filippo.io/age`, `golang.org/x/term`, `go.yaml.in/yaml/v3`.

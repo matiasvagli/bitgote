@@ -127,7 +127,7 @@ func (a *app) printUndo(cfg isolate.Config) error {
 	note("Tu carpeta personal sigue cerrada a los demás usuarios, que es lo más seguro. Si antes estaba abierta y la")
 	note("necesitás así:")
 	note("  chmod o+rx %s", isolate.Quote(cfg.Human.Home))
-	note("El binario: make uninstall desde el repo de BitGoTe, o sudo rm /usr/local/bin/bitgote")
+	note("El binario: make uninstall desde el repo de BitGoTe, o sudo rm /usr/local/bin/bitgote /usr/local/bin/btg")
 	return nil
 }
 

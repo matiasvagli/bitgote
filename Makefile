@@ -35,10 +35,19 @@ check: fmt-check vet test test-kdf vuln
 build:
 	go build -trimpath -o $(BIN) ./cmd/bitgote
 
+SHORT := $(PREFIX)/bin/btg
+
 # /usr/local/bin es de root: el agente, que corre con el usuario normal, no puede reemplazar el binario.
+# btg es el nombre corto: un enlace al mismo binario. Si ya hay un btg que no es nuestro, no se toca.
 install: build
-	sudo install -o root -g root -m 0755 $(BIN) $(PREFIX)/bin/bitgote
+	sudo install -o root -g root -m 0755 "$(BIN)" "$(PREFIX)/bin/bitgote"
+	@if [ -e "$(SHORT)" ] || [ -L "$(SHORT)" ]; then \
+		[ "$$(readlink "$(SHORT)")" = bitgote ] || echo "make install: $(SHORT) ya existe y no es de BitGoTe; no se crea el nombre corto" >&2; \
+	else \
+		sudo ln -s bitgote "$(SHORT)"; \
+	fi
 
 # Solo el binario. Lo que armó bitgote setup se deshace con bitgote setup --undo, antes de esto.
 uninstall:
-	sudo rm -f $(PREFIX)/bin/bitgote
+	sudo rm -f "$(PREFIX)/bin/bitgote"
+	@if [ "$$(readlink "$(SHORT)")" = bitgote ]; then sudo rm -f "$(SHORT)"; fi

@@ -104,7 +104,7 @@ secrets:
 | `method` | Opcional; si falta, cualquiera. Una palabra o una lista, solo letras. Se compara exacto contra el pedido. |
 | `path` | Opcional; si falta, cualquiera. Exacto, o prefijo si termina en `*`. No se admiten `*` intermedios. `/env*` también coincide con `/environment`: para limitar a `/env/...` se escribe `/env/*`. |
 | `in` | Obligatorio: `header:<Nombre>` o `body`. No se admiten `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade` ni `Proxy-*`. |
-| `approval` | `session` (por defecto): pregunta en el primer uso y el humano puede habilitar el resto de la sesión. `always`: pregunta en cada uso. |
+| `approval` | `session` (por defecto): pregunta en el primer uso y el humano puede habilitar el resto de la sesión para ese servidor, método y ruta (no cuentan la query ni el cuerpo). `always`: pregunta en cada uso. |
 
 ### Red (`network`)
 
@@ -209,7 +209,7 @@ Dependencias, solo tres: `filippo.io/age`, `golang.org/x/term` y `go.yaml.in/yam
 - **El agente declara el Content-Type.** `curl -d` manda form por defecto: un JSON sin `-H "Content-Type: application/json"` recibe el valor percent-encoded. No rompe la estructura, pero el valor llega mal. Va en el README.
 - Una referencia percent-encoded (`%7B%7Bbitgote:…`) no se reconoce y sale tal cual: no hay fuga, pero tampoco sustitución.
 - Borrar con `clear` la salida de `Substitute` después de enviar.
-- **Respuesta.** Pedir `Accept-Encoding: identity`; si igual llega comprimida, 502 (no se puede redactar lo que no se lee). Bufferear hasta `redact.MaxInput` (más largo → solo el placeholder). Redactar también los headers de la respuesta. Streaming y SSE quedan fuera del MVP: se bufferean enteros o se cortan.
+- **Respuesta.** Pedir `Accept-Encoding: identity`; si igual llega comprimida, 502 (no se puede redactar lo que no se lee). Bufferear hasta `redact.MaxInput` (más largo → 502 con `ErrResponseTooLarge`, que avisa que el pedido ya llegó al servidor y pudo tener efecto: un 200 con el cuerpo tapado parecía un éxito y no servía). Redactar también los headers de la respuesta. Streaming y SSE quedan fuera del MVP: se bufferean enteros o se cortan.
 - **El `Redactor` tapa todos los valores de la bóveda**, no solo los del proyecto o los que la política permite en ese servidor: también tapa un valor que llegó a la respuesta por otro camino. El costo es tener en memoria las variantes de todos los valores durante la sesión.
 - **Envío.** Con `Transport.RoundTrip`, nunca `http.Client`, para que una redirección no reenvíe secretos: el 3xx vuelve al agente, redactado. El `Transport` lleva `Proxy: nil`, para no tomar `HTTPS_PROXY` del entorno y entrar en bucle.
 - **Auditoría.** El error de una referencia mal escrita repite hasta 256 bytes de lo que escribió el agente. No es un valor, pero se registra recortado.

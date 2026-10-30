@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/matiasvagli/bitgote/internal/secret"
 )
 
 // upstream sends the requests of one intercepted connection to its host.
@@ -71,10 +69,13 @@ func (s *Server) forward(w http.ResponseWriter, u *upstream, out *http.Request, 
 		return
 	}
 	if len(body) > s.maxBody {
-		body = []byte(secret.Placeholder)
-	} else {
-		body = s.redactor.Redact(body)
+		// The request did reach the server: the audit says which, and the
+		// agent hears it may have taken effect, so it isn't retried blindly.
+		s.events.Record(Event{Kind: EventRequest, Host: host, Method: out.Method, Path: out.URL.Opaque, Status: resp.StatusCode})
+		s.fail(w, host, withStatus(http.StatusBadGateway, fmt.Errorf("%w, withheld; the request was sent and may have taken effect: status %d", ErrResponseTooLarge, resp.StatusCode)))
+		return
 	}
+	body = s.redactor.Redact(body)
 
 	dropHop(resp.Header)
 	resp.Header.Del("Content-Length")

@@ -34,6 +34,10 @@ var (
 	ErrSlowBody      = errors.New("request body did not arrive in time")
 	ErrAuditDown     = errors.New("audit log is not working, secrets are not sent")
 
+	// ErrResponseTooLarge comes after the request reached the server: it
+	// may have taken effect even though its answer is withheld.
+	ErrResponseTooLarge = errors.New("upstream response larger than the proxy can check")
+
 	ErrImportRequest    = errors.New("import is post /import/<name> with an empty body")
 	ErrImportNotAllowed = errors.New("import not in the policy")
 	ErrImportDenied     = errors.New("import not approved")

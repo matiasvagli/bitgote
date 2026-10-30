@@ -37,6 +37,7 @@ func TestForwardResponse(t *testing.T) {
 		wantHeader  http.Header // these values, at least
 		wantMissing []string    // header names that must not reach the agent
 		noLength    bool
+		sent        int // on a 502: the request reached the server, which answered this
 	}{
 		{name: "redacts the body and header values",
 			respond: func(w http.ResponseWriter, _ *http.Request) {
@@ -68,9 +69,22 @@ func TestForwardResponse(t *testing.T) {
 		{name: "status under 100", respond: rawResponse("HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n"),
 			want: 502, wantBody: ErrUpstream.Error()},
 		{name: "upstream closes", respond: rawResponse(""), want: 502, wantBody: ErrUpstream.Error()},
+		// A success with an unusable body would look like it worked; the
+		// error says the request may have taken effect, so it isn't retried
+		// blindly.
 		{name: "body too large to check", maxBody: 10,
 			respond: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "0123456789a") },
-			want:    200, wantBody: secret.Placeholder},
+			want:    502, wantBody: ErrResponseTooLarge.Error()},
+		// The audit says which request reached the server, and none of the
+		// upstream's headers get through.
+		{name: "body too large keeps the upstream status in the error", maxBody: 10,
+			respond: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Echo", "v="+tokenValue)
+				w.Header().Set("X-Keep", "3")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, "0123456789a")
+			},
+			want: 502, wantBody: "may have taken effect: status 201", sent: 201, wantMissing: []string{"X-Echo", "X-Keep"}},
 		{name: "large body keeps its length",
 			respond: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, strings.Repeat("a", 64<<10)) },
 			want:    200, wantBody: strings.Repeat("a", 64<<10)},
@@ -138,10 +152,31 @@ func TestForwardResponse(t *testing.T) {
 			if resp.StatusCode != tt.want {
 				t.Fatalf("status = %d, want %d (body %q)", resp.StatusCode, tt.want, body)
 			}
+			if strings.Contains(body, tokenValue) {
+				t.Fatalf("body %q has the value", body)
+			}
+			for name, vs := range resp.Header {
+				if strings.Contains(name+strings.Join(vs, ""), tokenValue) {
+					t.Fatalf("header %s %q has the value", name, vs)
+				}
+			}
+			for _, k := range tt.wantMissing {
+				for name := range resp.Header {
+					if strings.EqualFold(name, k) {
+						t.Errorf("header %s reached the agent", name)
+					}
+				}
+			}
 			e := lastEvent(t, h)
 			if tt.want == http.StatusBadGateway {
 				if !resp.Close || !strings.Contains(body, tt.wantBody) || e.Kind != EventDenied || !strings.Contains(e.Reason, tt.wantBody) {
 					t.Errorf("rejection = %q, close %v, event %+v", body, resp.Close, e)
+				}
+				if tt.sent != 0 {
+					want := Event{Kind: EventRequest, Host: "api.secret.com", Method: "GET", Path: "/public/x", Status: tt.sent}
+					if !slices.Contains(h.events.got(), want) {
+						t.Errorf("events %+v lack %+v", h.events.got(), want)
+					}
 				}
 				return
 			}
@@ -151,13 +186,6 @@ func TestForwardResponse(t *testing.T) {
 			for k, v := range tt.wantHeader {
 				if got := resp.Header.Values(k); !slices.Equal(got, v) {
 					t.Errorf("header %s = %q, want %q", k, got, v)
-				}
-			}
-			for _, k := range tt.wantMissing {
-				for name := range resp.Header {
-					if strings.EqualFold(name, k) {
-						t.Errorf("header %s reached the agent", name)
-					}
 				}
 			}
 			if len(resp.Trailer) != 0 {
